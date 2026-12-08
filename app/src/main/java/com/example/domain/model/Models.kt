@@ -28,6 +28,18 @@ data class Track(
 
     val isDownloaded: Boolean
         get() = !localFilePath.isNullOrBlank()
+
+    val displayCodecBadge: String
+        get() {
+            val u = effectiveUri.lowercase()
+            return when {
+                u.contains("mime=audio%2fwebm") || u.contains("mime=audio/webm") || u.contains("opus") -> "OPUS"
+                u.contains("mime=audio%2fmp4") || u.contains("mime=audio/mp4") || u.contains(".m4a") || u.contains(".aac") -> "M4A"
+                u.contains(".flac") -> "FLAC"
+                u.contains("piped://") || sourceProvider.contains("YouTube", ignoreCase = true) -> "OPUS"
+                else -> "MP3"
+            }
+        }
 }
 
 @Immutable
@@ -132,6 +144,12 @@ enum class RepeatModeState {
     ONE,
 }
 
+enum class PlayerStyle(val label: String) {
+    MODERN("Modern Ambient"),
+    VINYL("Vinyl Disc"),
+    BEDSIDE("Bedside Minimal"),
+}
+
 @Immutable
 data class UserProfile(
     val name: String = "",
@@ -139,6 +157,7 @@ data class UserProfile(
     val avatarUri: String? = null,
     val onboardingCompleted: Boolean = false,
     val termsAcceptedVersion: Int = 0,
+    val joinedAtMs: Long = 0L,
 )
 
 @Immutable
@@ -151,6 +170,7 @@ data class PlaybackSettings(
     val reducedMotion: Boolean = false,
     val themePreference: ThemePreference = ThemePreference.DARK_OBSIDIAN,
     val fontPreference: FontPreference = FontPreference.INTER_EDITORIAL,
+    val playerStyle: PlayerStyle = PlayerStyle.MODERN,
     val downloadOverWifiOnly: Boolean = false,
     val updateNotificationsEnabled: Boolean = true,
     val equalizerEnabled: Boolean = false,
@@ -178,6 +198,9 @@ data class PlaybackUiState(
     val eqBandLabels: List<String> = emptyList(),
     val eqMinLevelMb: Int = -1500,
     val eqMaxLevelMb: Int = 1500,
+    val sleepTimerRemainingMs: Long? = null,
+    val sleepTimerEndOfTrack: Boolean = false,
+    val keepScreenOn: Boolean = false,
     val errorMessage: String? = null,
 )
 

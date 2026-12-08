@@ -461,94 +461,338 @@ class ItunesMetadataProvider(private val okHttpClient: OkHttpClient) {
 }
 
 data class HomeFeedData(
+    val quickPicks: List<Track> = emptyList(),
     val trending: List<Track> = emptyList(),
     val discovery: List<Track> = emptyList(),
     val recommendedArtists: List<Artist> = emptyList(),
     val recommendedAlbums: List<Album> = emptyList(),
     val moodTracks: Map<String, List<Track>> = emptyMap(),
     val archiveGems: List<Track> = emptyList(),
+    val becauseArtistName: String? = null,
+    val becauseArtistTracks: List<Track> = emptyList(),
     val isOfflineOrEmpty: Boolean = false,
 )
 
 class CatalogEngine(
+    private val jioSaavnProvider: JioSaavnProvider,
     private val audiusProvider: AudiusProvider,
+    private val deezerProvider: DeezerProvider,
+    private val pipedYouTubeProvider: PipedYouTubeProvider,
     private val archiveProvider: InternetArchiveProvider,
     private val itunesProvider: ItunesMetadataProvider,
     private val trackDao: TrackDao,
 ) {
-    suspend fun loadHomeFeed(topGenres: List<String>, topArtists: List<String>): HomeFeedData = coroutineScope {
-        val trendingDeferred = async { audiusProvider.getTrendingTracks(20) }
-        val discoveryDeferred = async { audiusProvider.getUndergroundOrDiscoveryTracks(16) }
-        val archiveDeferred = async { archiveProvider.getTrendingTracks(8) }
-        val moodGenres = if (topGenres.isNotEmpty()) topGenres.take(3) else listOf("Electronic", "Lo-Fi", "Ambient")
-        val moodDeferreds = moodGenres.associateWith { genre ->
-            async { audiusProvider.getTracksByMoodOrGenre(genre, 12) }
+    suspend fun loadHomeFeed(
+        topGenres: List<String>,
+        topArtists: List<String>,
+        likedGenres: List<String> = emptyList(),
+    ): HomeFeedData = coroutineScope {
+        val trendingSaavnDef = async { jioSaavnProvider.getTrendingTracks(18) }
+        val trendingYtDef = async { pipedYouTubeProvider.getTrendingTracks(16) }
+        val trendingAudiusDef = async { audiusProvider.getTrendingTracks(14) }
+        val trendingDeezerDef = async { deezerProvider.getTrendingTracks(12) }
+        val discoveryDef = async { audiusProvider.getUndergroundOrDiscoveryTracks(14) }
+        val archiveDef = async { archiveProvider.getTrendingTracks(8) }
+
+        val effectiveGenres = (topGenres + likedGenres).distinct().take(3)
+            .ifEmpty { listOf("Electronic", "Lo-Fi", "Ambient") }
+        val moodDeferreds = effectiveGenres.associateWith { genre ->
+            async {
+                (jioSaavnProvider.getTracksByMoodOrGenre(genre, 8) +
+                    audiusProvider.getTracksByMoodOrGenre(genre, 8)).distinctBy { it.id }
+            }
         }
-        val artistQuery = topArtists.firstOrNull() ?: "Electronic"
-        val artistsDeferred = async { audiusProvider.searchArtists(artistQuery, 10) }
-        val albumsDeferred = async { itunesProvider.searchAlbums(artistQuery, 10) }
 
-        val trending = trendingDeferred.await()
-        val discovery = discoveryDeferred.await()
-        val archiveGems = archiveDeferred.await()
-        val artists = artistsDeferred.await()
-        val albums = albumsDeferred.await()
+        val primaryArtist = topArtists.firstOrNull()
+        val artistQuery = primaryArtist ?: "Arijit Singh"
+        val saavnArtistsDef = async { jioSaavnProvider.searchArtists(artistQuery, 6) }
+        val deezerArtistsDef = async { deezerProvider.searchArtists(artistQuery, 8) }
+        val audiusArtistsDef = async { audiusProvider.searchArtists(artistQuery, 6) }
+        val saavnAlbumsDef = async { jioSaavnProvider.searchAlbums(artistQuery, 8) }
+        val deezerAlbumsDef = async { deezerProvider.searchAlbums(artistQuery, 8) }
+
+        // Personalized "Because You Listen to X" using related artists + genre blending
+        val becauseDef = async {
+            if (primaryArtist == null) {
+                emptyList()
+            } else {
+                val saavnArtist = jioSaavnProvider.searchTracks(primaryArtist, 8)
+                val ytArtist = pipedYouTubeProvider.searchTracks(primaryArtist, 8)
+                val matchedArtist = deezerProvider.searchArtists(primaryArtist, 1).firstOrNull()
+                val related = if (matchedArtist != null) {
+                    val relArtists = deezerProvider.getRelatedArtists(matchedArtist.id, 4)
+                    val relatedTracks = relArtists.take(3).flatMap { ra ->
+                        deezerProvider.getArtistTracks(ra.id, 4)
+                    }
+                    val audiusSimilar = audiusProvider.searchTracks(primaryArtist, 6)
+                    (saavnArtist + ytArtist + audiusSimilar + relatedTracks).distinctBy { it.id }
+                } else {
+                    (saavnArtist + ytArtist + audiusProvider.searchTracks(primaryArtist, 8)).distinctBy { it.id }
+                }
+                related.filterNot { it.artist.equals(primaryArtist, ignoreCase = true) }.take(12)
+            }
+        }
+
+        val saavnTrending = trendingSaavnDef.await()
+        val ytTrending = trendingYtDef.await()
+        val audiusTrending = trendingAudiusDef.await()
+        val deezerTrending = trendingDeezerDef.await()
+        val discovery = discoveryDef.await()
+        val archiveGems = archiveDef.await()
+        val artists = (saavnArtistsDef.await() + deezerArtistsDef.await() + audiusArtistsDef.await())
+            .distinctBy { it.name.lowercase() }
+        val albums = (saavnAlbumsDef.await() + deezerAlbumsDef.await())
+            .ifEmpty { itunesProvider.searchAlbums(artistQuery, 8) }
         val moodMap = moodDeferreds.mapValues { it.value.await() }.filterValues { it.isNotEmpty() }
+        val becauseTracks = becauseDef.await()
 
-        val allTracks = (trending + discovery + archiveGems + moodMap.values.flatten()).distinctBy { it.id }
+        val combinedTrending = interleave(saavnTrending, interleave(ytTrending, interleave(audiusTrending, deezerTrending)))
+        val quickPicks = (becauseTracks.take(4) + combinedTrending.take(12) + discovery.take(4))
+            .distinctBy { it.id }
+            .take(16)
+
+        val allTracks = (quickPicks + combinedTrending + discovery + archiveGems + becauseTracks + moodMap.values.flatten())
+            .distinctBy { it.id }
         if (allTracks.isNotEmpty()) {
             cacheTracks(allTracks)
         }
 
         HomeFeedData(
-            trending = trending,
+            quickPicks = quickPicks,
+            trending = combinedTrending,
             discovery = discovery,
             recommendedArtists = artists,
             recommendedAlbums = albums,
             moodTracks = moodMap,
             archiveGems = archiveGems,
+            becauseArtistName = primaryArtist,
+            becauseArtistTracks = becauseTracks,
             isOfflineOrEmpty = allTracks.isEmpty(),
         )
     }
 
     suspend fun searchAll(query: String): SearchBundle = coroutineScope {
-        val audiusTracksDef = async { audiusProvider.searchTracks(query, 20) }
-        val itunesTracksDef = async { itunesProvider.searchTracks(query, 10) }
-        val archiveTracksDef = async { archiveProvider.searchTracks(query, 6) }
-        val artistsDef = async { audiusProvider.searchArtists(query, 12) }
-        val albumsDef = async { itunesProvider.searchAlbums(query, 10) }
-        val playlistsDef = async { audiusProvider.searchPlaylists(query, 10) }
+        val saavnTracksDef = async { jioSaavnProvider.searchTracks(query, 18) }
+        val ytTracksDef = async { pipedYouTubeProvider.searchTracks(query, 16) }
+        val audiusTracksDef = async { audiusProvider.searchTracks(query, 12) }
+        val deezerTracksDef = async { deezerProvider.searchTracks(query, 10) }
+        val itunesTracksDef = async { itunesProvider.searchTracks(query, 5) }
+        val archiveTracksDef = async { archiveProvider.searchTracks(query, 5) }
+        val saavnArtistsDef = async { jioSaavnProvider.searchArtists(query, 6) }
+        val ytArtistsDef = async { pipedYouTubeProvider.searchArtists(query, 6) }
+        val deezerArtistsDef = async { deezerProvider.searchArtists(query, 6) }
+        val audiusArtistsDef = async { audiusProvider.searchArtists(query, 6) }
+        val saavnAlbumsDef = async { jioSaavnProvider.searchAlbums(query, 8) }
+        val deezerAlbumsDef = async { deezerProvider.searchAlbums(query, 8) }
+        val ytAlbumsDef = async { pipedYouTubeProvider.searchAlbums(query, 6) }
+        val itunesAlbumsDef = async { itunesProvider.searchAlbums(query, 5) }
+        val saavnPlDef = async { jioSaavnProvider.searchPlaylists(query, 6) }
+        val ytPlDef = async { pipedYouTubeProvider.searchPlaylists(query, 6) }
+        val deezerPlDef = async { deezerProvider.searchPlaylists(query, 6) }
+        val audiusPlDef = async { audiusProvider.searchPlaylists(query, 6) }
 
+        val saavnTracks = saavnTracksDef.await()
+        val ytTracks = ytTracksDef.await()
         val audiusTracks = audiusTracksDef.await()
+        val deezerTracks = deezerTracksDef.await()
         val archiveTracks = archiveTracksDef.await()
         val itunesTracks = itunesTracksDef.await()
-        val combinedTracks = (audiusTracks + archiveTracks + itunesTracks).distinctBy { it.id }
+        val primaryBlend = interleave(saavnTracks, interleave(ytTracks, interleave(audiusTracks, deezerTracks)))
+        val combinedTracks = (primaryBlend + archiveTracks + itunesTracks).distinctBy { it.id }
         if (combinedTracks.isNotEmpty()) {
             cacheTracks(combinedTracks)
         }
         SearchBundle(
             tracks = combinedTracks,
-            artists = artistsDef.await(),
-            albums = albumsDef.await(),
-            playlists = playlistsDef.await(),
+            artists = (saavnArtistsDef.await() + deezerArtistsDef.await() + ytArtistsDef.await() + audiusArtistsDef.await())
+                .distinctBy { it.name.lowercase() },
+            albums = (saavnAlbumsDef.await() + deezerAlbumsDef.await() + ytAlbumsDef.await() + itunesAlbumsDef.await())
+                .distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" },
+            playlists = (saavnPlDef.await() + ytPlDef.await() + deezerPlDef.await() + audiusPlDef.await())
+                .distinctBy { it.id },
         )
     }
 
-    suspend fun getSuggestions(query: String): List<String> = coroutineScope {
-        val audiusSug = async {
-            audiusProvider.searchTracks(query, 5).flatMap { listOf(it.title, it.artist) }
+    suspend fun findAlternativeSources(track: Track): List<Track> = coroutineScope {
+        val q = "${track.title} ${track.artist}"
+        val saavnDef = async { jioSaavnProvider.searchTracks(q, 5) }
+        val ytDef = async { pipedYouTubeProvider.searchTracks(q, 5) }
+        val audiusDef = async { audiusProvider.searchTracks(q, 5) }
+        val deezerDef = async { deezerProvider.searchTracks(q, 4) }
+        val archiveDef = async { archiveProvider.searchTracks(q, 3) }
+        val list = (saavnDef.await() + ytDef.await() + audiusDef.await() + deezerDef.await() + archiveDef.await())
+            .filter { it.id != track.id }
+            .distinctBy { it.id }
+        if (list.isNotEmpty()) cacheTracks(list)
+        list
+    }
+
+    internal fun isShortPreviewOrPlaceholder(track: Track): Boolean {
+        if (!track.localFilePath.isNullOrBlank()) return false
+        val u = track.streamUrl.lowercase()
+        return u.isBlank() ||
+            u.startsWith("piped://") ||
+            u.startsWith("jiosaavn://") ||
+            u.contains("dzcdn.net") ||
+            u.contains("cdns-preview") ||
+            u.contains("itunes.apple.com") ||
+            track.sourceProvider.contains("Preview", ignoreCase = true) ||
+            (track.durationMs in 1L..45_000L)
+    }
+
+    suspend fun resolvePlayableTrack(
+        track: Track,
+        quality: AudioQuality,
+        forceReSearch: Boolean = false,
+    ): Track {
+        if (!track.localFilePath.isNullOrBlank()) return track
+        if (!forceReSearch && !isShortPreviewOrPlaceholder(track)) {
+            if (track.sourceProvider == jioSaavnProvider.providerName && track.streamUrl.startsWith("http")) {
+                val adjusted = JioSaavnProvider.adjustSaavnBitrateSuffix(track.streamUrl, quality)
+                if (adjusted != track.streamUrl) {
+                    return track.copy(streamUrl = adjusted, downloadUrl = adjusted)
+                }
+            }
+            return track
         }
-        val itunesSug = async { itunesProvider.getSuggestions(query) }
-        (audiusSug.await() + itunesSug.await()).distinct().take(8)
+
+        // 1. Direct jiosaavn:// track resolution
+        if (track.streamUrl.startsWith("jiosaavn://") && !forceReSearch) {
+            val resolvedSaavn = jioSaavnProvider.resolveAudioStream(track.id, quality)
+            if (resolvedSaavn != null && resolvedSaavn.url.startsWith("http")) {
+                val resolved = track.copy(
+                    streamUrl = resolvedSaavn.url,
+                    downloadUrl = resolvedSaavn.url,
+                    durationMs = resolvedSaavn.durationMs.takeIf { it > 45_000L } ?: track.durationMs,
+                    isDownloadable = true,
+                )
+                cacheTracks(listOf(resolved))
+                return resolved
+            }
+        }
+
+        // 2. Direct piped:// YouTube video ID resolution
+        if (track.streamUrl.startsWith("piped://") && !forceReSearch) {
+            val videoId = track.streamUrl.removePrefix("piped://")
+            val resolvedStream = pipedYouTubeProvider.resolveAudioStream(videoId, quality)
+            if (resolvedStream != null && resolvedStream.url.startsWith("http")) {
+                val resolved = track.copy(
+                    streamUrl = resolvedStream.url,
+                    downloadUrl = resolvedStream.url,
+                    durationMs = resolvedStream.durationMs.takeIf { it > 45_000L } ?: track.durationMs,
+                    isDownloadable = true,
+                )
+                cacheTracks(listOf(resolved))
+                return resolved
+            }
+        }
+
+        // 3. Cross-provider auto-upgrade / search: JioSaavn 320kbps M4A -> YouTube Music -> Audius -> Archive
+        val query = "${track.title} ${track.artist}".trim()
+        val saavnMatch = jioSaavnProvider.searchAndResolveBest(query, quality)
+        if (saavnMatch != null && saavnMatch.streamUrl.startsWith("http")) {
+            val upgraded = track.copy(
+                streamUrl = saavnMatch.streamUrl,
+                downloadUrl = saavnMatch.streamUrl,
+                durationMs = saavnMatch.durationMs.takeIf { it > 45_000L } ?: track.durationMs,
+                artworkUrl = track.artworkUrl.ifBlank { saavnMatch.artworkUrl },
+                isDownloadable = true,
+                sourceProvider = if (track.sourceProvider.contains("Preview", true)) "JioSaavn" else track.sourceProvider,
+            )
+            cacheTracks(listOf(upgraded))
+            return upgraded
+        }
+
+        val ytCandidates = pipedYouTubeProvider.searchTracks(query, 6)
+            .filter { it.durationMs > 45_000L || it.durationMs == 0L }
+        for (candidate in ytCandidates) {
+            val vid = candidate.streamUrl.removePrefix("piped://")
+            val resolvedStream = pipedYouTubeProvider.resolveAudioStream(vid, quality)
+            if (resolvedStream != null && resolvedStream.url.startsWith("http") && resolvedStream.durationMs > 45_000L) {
+                val upgraded = track.copy(
+                    streamUrl = resolvedStream.url,
+                    downloadUrl = resolvedStream.url,
+                    durationMs = resolvedStream.durationMs,
+                    artworkUrl = track.artworkUrl.ifBlank { candidate.artworkUrl },
+                    isDownloadable = true,
+                    isVideoAvailable = true,
+                    videoUrl = candidate.videoUrl,
+                    sourceProvider = "YouTube Music",
+                )
+                cacheTracks(listOf(upgraded))
+                return upgraded
+            }
+        }
+
+        val audiusFull = audiusProvider.searchTracks(query, 5)
+            .firstOrNull { it.durationMs > 45_000L && it.streamUrl.startsWith("http") }
+        if (audiusFull != null) {
+            val upgraded = track.copy(
+                streamUrl = audiusFull.streamUrl,
+                downloadUrl = audiusFull.downloadUrl,
+                durationMs = audiusFull.durationMs,
+                artworkUrl = track.artworkUrl.ifBlank { audiusFull.artworkUrl },
+                sourceProvider = audiusFull.sourceProvider,
+            )
+            cacheTracks(listOf(upgraded))
+            return upgraded
+        }
+
+        val archiveFull = archiveProvider.searchTracks(query, 3)
+            .firstOrNull { it.durationMs > 45_000L && it.streamUrl.startsWith("http") }
+        if (archiveFull != null) {
+            val upgraded = track.copy(
+                streamUrl = archiveFull.streamUrl,
+                downloadUrl = archiveFull.downloadUrl,
+                durationMs = archiveFull.durationMs,
+                artworkUrl = track.artworkUrl.ifBlank { archiveFull.artworkUrl },
+                sourceProvider = archiveFull.sourceProvider,
+            )
+            cacheTracks(listOf(upgraded))
+            return upgraded
+        }
+
+        // Last-resort playable fallback so playback never stalls on unplayable custom URIs when online
+        if (!track.streamUrl.startsWith("http")) {
+            val deezerFallback = deezerProvider.searchTracks(query, 2)
+                .firstOrNull { it.streamUrl.startsWith("http") }
+                ?: itunesProvider.searchTracks(query, 2).firstOrNull { it.streamUrl.startsWith("http") }
+            if (deezerFallback != null) {
+                return track.copy(
+                    streamUrl = deezerFallback.streamUrl,
+                    durationMs = deezerFallback.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    artworkUrl = track.artworkUrl.ifBlank { deezerFallback.artworkUrl },
+                )
+            }
+        }
+        return track
+    }
+
+    suspend fun getSuggestions(query: String): List<String> = coroutineScope {
+        val ytSug = async { pipedYouTubeProvider.getYouTubeSuggestions(query) }
+        val deezerSug = async { deezerProvider.getSuggestions(query) }
+        val saavnSug = async {
+            jioSaavnProvider.searchTracks(query, 4).flatMap { listOf(it.title, it.artist) }
+        }
+        (ytSug.await() + saavnSug.await() + deezerSug.await()).distinct().take(8)
     }
 
     suspend fun getRecommendationsForTrack(track: Track, limit: Int = 10): List<Track> = coroutineScope {
-        val byGenre = async { audiusProvider.getTracksByMoodOrGenre(track.genre, limit) }
+        val byGenre = async {
+            (jioSaavnProvider.getTracksByMoodOrGenre(track.genre, limit) +
+                audiusProvider.getTracksByMoodOrGenre(track.genre, limit)).distinctBy { it.id }
+        }
         val byArtist = async {
-            if (track.artistId.startsWith("audius_user_")) {
-                audiusProvider.getArtistTracks(track.artistId, 8)
-            } else {
-                audiusProvider.searchTracks(track.artist, 8)
+            when {
+                track.artistId.startsWith("saavn_artist_") -> jioSaavnProvider.getArtistTracks(track.artistId, 8)
+                track.artistId.startsWith("audius_user_") -> audiusProvider.getArtistTracks(track.artistId, 8)
+                track.artistId.startsWith("deezer_artist_") -> {
+                    val related = deezerProvider.getRelatedArtists(track.artistId, 3)
+                    related.flatMap { deezerProvider.getArtistTracks(it.id, 3) }
+                }
+                else -> jioSaavnProvider.searchTracks(track.artist, 6) +
+                    deezerProvider.searchTracks(track.artist, 6) +
+                    audiusProvider.searchTracks(track.artist, 4)
             }
         }
         val combined = (byArtist.await() + byGenre.await())
@@ -560,10 +804,15 @@ class CatalogEngine(
     }
 
     suspend fun getArtistTracks(artistId: String, artistName: String): List<Track> {
-        val tracks = if (artistId.startsWith("audius_user_")) {
-            audiusProvider.getArtistTracks(artistId, 25)
-        } else {
-            audiusProvider.searchTracks(artistName, 20)
+        val tracks = when {
+            artistId.startsWith("saavn_artist_") -> jioSaavnProvider.getArtistTracks(artistId, 25)
+            artistId.startsWith("audius_user_") -> audiusProvider.getArtistTracks(artistId, 25)
+            artistId.startsWith("deezer_artist_") -> deezerProvider.getArtistTracks(artistId, 25)
+            artistId.startsWith("yt_artist_") -> pipedYouTubeProvider.getArtistTracks(artistId, 25)
+            else -> (jioSaavnProvider.searchTracks(artistName, 12) +
+                pipedYouTubeProvider.searchTracks(artistName, 12) +
+                audiusProvider.searchTracks(artistName, 10) +
+                deezerProvider.searchTracks(artistName, 10)).distinctBy { it.id }
         }
         if (tracks.isNotEmpty()) cacheTracks(tracks)
         return tracks
@@ -571,18 +820,39 @@ class CatalogEngine(
 
     suspend fun getAlbumTracks(album: Album): List<Track> {
         val tracks = when {
+            album.id.startsWith("saavn_album_") -> jioSaavnProvider.getAlbumTracks(album.id)
+            album.id.startsWith("saavn_pl_") -> jioSaavnProvider.getPlaylistTracks(album.id)
+            album.id.startsWith("deezer_album_") -> deezerProvider.getAlbumTracks(album.id)
+            album.id.startsWith("deezer_pl_") -> deezerProvider.getPlaylistTracks(album.id)
+            album.id.startsWith("yt_pl_") -> pipedYouTubeProvider.getPlaylistTracks(album.id)
             album.id.startsWith("itunes_album_") -> itunesProvider.getAlbumTracks(album.id)
             album.id.startsWith("audius_pl_") -> audiusProvider.getPlaylistTracks(album.id)
-            else -> audiusProvider.searchTracks("${album.title} ${album.artist}", 12)
+            else -> (jioSaavnProvider.searchTracks("${album.title} ${album.artist}", 10) +
+                pipedYouTubeProvider.searchTracks("${album.title} ${album.artist}", 10) +
+                deezerProvider.searchTracks("${album.title} ${album.artist}", 8) +
+                audiusProvider.searchTracks("${album.title} ${album.artist}", 6)).distinctBy { it.id }
         }
         if (tracks.isNotEmpty()) cacheTracks(tracks)
         return tracks
     }
 
     suspend fun getMoodTracks(tag: String): List<Track> {
-        val tracks = audiusProvider.getTracksByMoodOrGenre(tag, 20)
+        val tracks = (jioSaavnProvider.getTracksByMoodOrGenre(tag, 12) +
+            pipedYouTubeProvider.getTracksByMoodOrGenre(tag, 10) +
+            audiusProvider.getTracksByMoodOrGenre(tag, 12) +
+            deezerProvider.searchTracks(tag, 8)).distinctBy { it.id }
         if (tracks.isNotEmpty()) cacheTracks(tracks)
         return tracks
+    }
+
+    private fun interleave(a: List<Track>, b: List<Track>): List<Track> {
+        val out = mutableListOf<Track>()
+        val max = maxOf(a.size, b.size)
+        for (i in 0 until max) {
+            if (i < a.size) out.add(a[i])
+            if (i < b.size) out.add(b[i])
+        }
+        return out
     }
 
     private suspend fun cacheTracks(tracks: List<Track>) {

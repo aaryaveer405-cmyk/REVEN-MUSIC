@@ -13,6 +13,7 @@ import com.example.RevenConfig
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.FontPreference
 import com.example.domain.model.PlaybackSettings
+import com.example.domain.model.PlayerStyle
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AVATAR_URI = stringPreferencesKey("avatar_uri")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val TERMS_VERSION = intPreferencesKey("terms_version")
+        val CREATED_AT_MS = longPreferencesKey("created_at_ms")
 
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         val CROSSFADE_SEC = intPreferencesKey("crossfade_sec")
@@ -39,6 +41,7 @@ class UserPreferencesRepository(private val context: Context) {
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val THEME_PREF = stringPreferencesKey("theme_pref")
         val FONT_PREF = stringPreferencesKey("font_pref")
+        val PLAYER_STYLE = stringPreferencesKey("player_style")
         val WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("wifi_only_download")
         val UPDATE_NOTIFS = booleanPreferencesKey("update_notifs")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
@@ -61,6 +64,7 @@ class UserPreferencesRepository(private val context: Context) {
             avatarUri = prefs[Keys.AVATAR_URI],
             onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
             termsAcceptedVersion = prefs[Keys.TERMS_VERSION] ?: 0,
+            joinedAtMs = prefs[Keys.CREATED_AT_MS] ?: 0L,
         )
     }
 
@@ -80,6 +84,7 @@ class UserPreferencesRepository(private val context: Context) {
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             themePreference = enumOrDefault(prefs[Keys.THEME_PREF], ThemePreference.DARK_OBSIDIAN),
             fontPreference = enumOrDefault(prefs[Keys.FONT_PREF], FontPreference.INTER_EDITORIAL),
+            playerStyle = enumOrDefault(prefs[Keys.PLAYER_STYLE], PlayerStyle.MODERN),
             downloadOverWifiOnly = prefs[Keys.WIFI_ONLY_DOWNLOAD] ?: false,
             updateNotificationsEnabled = prefs[Keys.UPDATE_NOTIFS] ?: true,
             equalizerEnabled = prefs[Keys.EQ_ENABLED] ?: false,
@@ -102,6 +107,17 @@ class UserPreferencesRepository(private val context: Context) {
             if (avatarUri != null) {
                 prefs[Keys.AVATAR_URI] = avatarUri
             }
+            if ((prefs[Keys.CREATED_AT_MS] ?: 0L) == 0L) {
+                prefs[Keys.CREATED_AT_MS] = System.currentTimeMillis()
+            }
+        }
+    }
+
+    suspend fun updateUserName(name: String) {
+        val cleaned = name.trim()
+        if (cleaned.isBlank()) return
+        context.revenDataStore.edit { prefs ->
+            prefs[Keys.USER_NAME] = cleaned
         }
     }
 
@@ -112,7 +128,12 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun completeOnboarding() {
-        context.revenDataStore.edit { it[Keys.ONBOARDING_DONE] = true }
+        context.revenDataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_DONE] = true
+            if ((prefs[Keys.CREATED_AT_MS] ?: 0L) == 0L) {
+                prefs[Keys.CREATED_AT_MS] = System.currentTimeMillis()
+            }
+        }
     }
 
     suspend fun updatePlaybackSettings(transform: (PlaybackSettings) -> PlaybackSettings) {
@@ -127,6 +148,7 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.REDUCED_MOTION] = updated.reducedMotion
             prefs[Keys.THEME_PREF] = updated.themePreference.name
             prefs[Keys.FONT_PREF] = updated.fontPreference.name
+            prefs[Keys.PLAYER_STYLE] = updated.playerStyle.name
             prefs[Keys.WIFI_ONLY_DOWNLOAD] = updated.downloadOverWifiOnly
             prefs[Keys.UPDATE_NOTIFS] = updated.updateNotificationsEnabled
             prefs[Keys.EQ_ENABLED] = updated.equalizerEnabled

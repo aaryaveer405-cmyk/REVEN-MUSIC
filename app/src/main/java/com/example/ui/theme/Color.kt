@@ -2,23 +2,22 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Primary Obsidian Palette
-val ObsidianBlack = Color(0xFF070709)
-val ObsidianSurface = Color(0xFF101014)
-val ObsidianSurfaceElevated = Color(0xFF18181F)
-val ObsidianSurfaceHighest = Color(0xFF22222C)
-val ObsidianDivider = Color(0xFF262632)
+// Primary Obsidian OLED Palette
+val ObsidianBlack = Color(0xFF000000)
+val ObsidianSurface = Color(0xFF121214)
+val ObsidianSurfaceElevated = Color(0xFF1A1A1E)
+val ObsidianSurfaceHighest = Color(0xFF232328)
+val ObsidianDivider = Color(0xFF26262B)
 
 // Text Hierarchy
-val TextPrimary = Color(0xFFF6F6F9)
-val TextSecondary = Color(0xFF9898AA)
-val TextMuted = Color(0xFF666677)
+val TextPrimary = Color(0xFFF5F5F7)
+val TextSecondary = Color(0xFF8E8E93)
+val TextMuted = Color(0xFF636368)
 
-// Signature REVEN Accents
-val RevenCrimson = Color(0xFFFF2E54)
-val RevenCrimsonSoft = Color(0xFFFF5C7A)
-val RevenCrimsonContainer = Color(0xFF3A0F1B)
-val RevenAmber = Color(0xFFFFA74F)
+// Signature REVEN Monochrome Accents & Crisp Pill Highlights
+val RevenAccentWhite = Color(0xFFFFFFFF)
+val RevenAccentSilver = Color(0xFFD1D1D6)
+val RevenAccentContainer = Color(0xFF26262C)
 val RevenEmerald = Color(0xFF32D583)
 
 // Light mode crisp palette (for users opting into light preference in Settings)

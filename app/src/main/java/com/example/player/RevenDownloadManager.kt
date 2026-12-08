@@ -5,6 +5,8 @@ import com.example.data.local.DownloadDao
 import com.example.data.local.DownloadEntity
 import com.example.data.local.TrackDao
 import com.example.data.local.toEntity
+import com.example.data.remote.CatalogEngine
+import com.example.domain.model.AudioQuality
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Track
@@ -26,6 +28,7 @@ class RevenDownloadManager(
     private val okHttpClient: OkHttpClient,
     private val downloadDao: DownloadDao,
     private val trackDao: TrackDao,
+    private val catalogEngine: CatalogEngine,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -41,8 +44,7 @@ class RevenDownloadManager(
     }
 
     fun isTrackEligibleForDownload(track: Track): Boolean {
-        return track.isDownloadable || track.downloadUrl.isNotBlank() ||
-            (track.sourceProvider != "iTunes Preview" && track.streamUrl.isNotBlank())
+        return track.isDownloadable || track.downloadUrl.isNotBlank() || track.streamUrl.isNotBlank()
     }
 
     fun enqueueTrack(track: Track) {
@@ -58,7 +60,7 @@ class RevenDownloadManager(
                         bytesDownloaded = 0L,
                         totalBytes = 0L,
                         localPath = null,
-                        errorMessage = "Preview-only source cannot be downloaded offline.",
+                        errorMessage = "Source unavailable for offline download.",
                     )
                 )
             }
@@ -93,6 +95,7 @@ class RevenDownloadManager(
             val existing = downloadDao.getDownload(trackId)
             existing?.localPath?.let { path -> runCatching { File(path).delete() } }
             File(downloadsDir(), "${sanitizeId(trackId)}.mp3").delete()
+            File(downloadsDir(), "${sanitizeId(trackId)}.m4a").delete()
             File(downloadsDir(), "${sanitizeId(trackId)}.part").delete()
             trackDao.setLocalFilePath(trackId, null)
             downloadDao.deleteDownload(trackId)
@@ -100,26 +103,47 @@ class RevenDownloadManager(
     }
 
     private suspend fun startOrResumeDownload(track: Track) {
-        val existingTrack = trackDao.getTrackById(track.id)
+        val resolvedTrack = catalogEngine.resolvePlayableTrack(track, AudioQuality.HIGH)
+        val existingTrack = trackDao.getTrackById(resolvedTrack.id)
         trackDao.upsertTrack(
-            track.toEntity(
-                existingLiked = existingTrack?.isLiked ?: track.isLiked,
+            resolvedTrack.toEntity(
+                existingLiked = existingTrack?.isLiked ?: resolvedTrack.isLiked,
                 existingLikedAt = existingTrack?.likedAtMs ?: 0L,
                 existingLocalPath = existingTrack?.localFilePath,
             )
         )
 
-        val safeName = sanitizeId(track.id)
-        val partFile = File(downloadsDir(), "$safeName.part")
-        val finalFile = File(downloadsDir(), "$safeName.mp3")
-        if (finalFile.exists() && finalFile.length() > 1024L) {
-            trackDao.setLocalFilePath(track.id, finalFile.absolutePath)
+        val url = resolvedTrack.downloadUrl.ifBlank { resolvedTrack.streamUrl }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
             downloadDao.upsertDownload(
                 DownloadEntity(
-                    trackId = track.id,
-                    title = track.title,
-                    artist = track.artist,
-                    artworkUrl = track.artworkUrl,
+                    trackId = resolvedTrack.id,
+                    title = resolvedTrack.title,
+                    artist = resolvedTrack.artist,
+                    artworkUrl = resolvedTrack.artworkUrl,
+                    status = DownloadStatus.FAILED.name,
+                    bytesDownloaded = 0L,
+                    totalBytes = 0L,
+                    localPath = null,
+                    errorMessage = "Could not resolve a direct download stream.",
+                )
+            )
+            activeJobs.remove(resolvedTrack.id)
+            return
+        }
+
+        val safeName = sanitizeId(resolvedTrack.id)
+        val ext = if (url.contains(".mp4", true) || url.contains(".m4a", true) || url.contains("mime=audio/mp4", true)) "m4a" else "mp3"
+        val partFile = File(downloadsDir(), "$safeName.part")
+        val finalFile = File(downloadsDir(), "$safeName.$ext")
+        if (finalFile.exists() && finalFile.length() > 1024L) {
+            trackDao.setLocalFilePath(resolvedTrack.id, finalFile.absolutePath)
+            downloadDao.upsertDownload(
+                DownloadEntity(
+                    trackId = resolvedTrack.id,
+                    title = resolvedTrack.title,
+                    artist = resolvedTrack.artist,
+                    artworkUrl = resolvedTrack.artworkUrl,
                     status = DownloadStatus.COMPLETED.name,
                     bytesDownloaded = finalFile.length(),
                     totalBytes = finalFile.length(),
@@ -127,18 +151,18 @@ class RevenDownloadManager(
                     errorMessage = null,
                 )
             )
+            activeJobs.remove(resolvedTrack.id)
             return
         }
 
-        val url = track.downloadUrl.ifBlank { track.streamUrl }
         val existingBytes = if (partFile.exists()) partFile.length() else 0L
 
         downloadDao.upsertDownload(
             DownloadEntity(
-                trackId = track.id,
-                title = track.title,
-                artist = track.artist,
-                artworkUrl = track.artworkUrl,
+                trackId = resolvedTrack.id,
+                title = resolvedTrack.title,
+                artist = resolvedTrack.artist,
+                artworkUrl = resolvedTrack.artworkUrl,
                 status = DownloadStatus.DOWNLOADING.name,
                 bytesDownloaded = existingBytes,
                 totalBytes = 0L,
@@ -149,7 +173,7 @@ class RevenDownloadManager(
 
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", "REVEN-Android/8.70.00")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36")
         if (existingBytes > 0L) {
             reqBuilder.header("Range", "bytes=$existingBytes-")
         }

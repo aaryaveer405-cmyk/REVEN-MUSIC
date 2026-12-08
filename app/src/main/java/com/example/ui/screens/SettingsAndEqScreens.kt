@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,11 +16,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -26,17 +52,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.RevenConfig
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.FontPreference
 import com.example.domain.model.PlaybackSettings
 import com.example.domain.model.PlaybackUiState
+import com.example.domain.model.PlayerStyle
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.UpdateReleaseInfo
 import com.example.ui.components.RevenTopBar
@@ -51,6 +88,9 @@ fun SettingsScreen(
     storageUsedBytes: Long,
     availableUpdate: UpdateReleaseInfo?,
     updateCheckMessage: String?,
+    userAvatarUri: String? = null,
+    onOpenProfile: () -> Unit = {},
+    onOpenImport: () -> Unit = {},
     onBack: () -> Unit,
     onUpdateSettings: ((PlaybackSettings) -> PlaybackSettings) -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -65,239 +105,673 @@ fun SettingsScreen(
         ?: listOf(AudioQuality.DATA_SAVER, AudioQuality.STANDARD, AudioQuality.HIGH)
     val remainingWrapped = (RevenConfig.WRAPPED_REQUIRED_UNIQUE_SONGS - uniqueSongsCount).coerceAtLeast(0)
     val storageMb = String.format(Locale.US, "%.1f MB", storageUsedBytes / (1024f * 1024f))
+    var settingsQuery by remember { mutableStateOf("") }
+    var expandedSection by remember { mutableStateOf<String?>(null) }
+    val normalized = settingsQuery.trim().lowercase()
+
+    fun matchesQuery(vararg keywords: String): Boolean {
+        if (normalized.isBlank()) return true
+        return keywords.any { it.lowercase().contains(normalized) }
+    }
+
+    fun isSectionExpanded(key: String): Boolean {
+        return normalized.isNotBlank() || expandedSection == key
+    }
+
+    fun toggleSection(key: String) {
+        expandedSection = if (expandedSection == key) null else key
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(Color(0xFF000000)),
     ) {
-        RevenTopBar(title = "Settings", onBack = onBack)
+        // Top header matching screenshot 8
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF17171A),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack)
+                        .testTag("top_bar_back"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Navigate back",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.displayMedium.copy(
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = Color.White,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF1A1A1E))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .clickable(onClick = onOpenProfile),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!userAvatarUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = userAvatarUri,
+                        contentDescription = "Open profile",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = "Open profile",
+                        modifier = Modifier.size(18.dp),
+                        tint = Color.White,
+                    )
+                }
+            }
+        }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("settings_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 150.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Audio Quality
-            item(key = "set_quality") {
-                SettingsCard("Audio Quality") {
-                    Text(
-                        text = if (playbackState.currentTrack?.sourceProvider == "iTunes Preview") {
-                            "Current track source supports Standard preview stream only."
-                        } else {
-                            "Select preferred streaming quality supported by active sources."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        supportedQualities.forEach { q ->
-                            ChoiceChip(
-                                label = "${q.label} (${q.detail})",
-                                selected = settings.audioQuality == q,
-                                onClick = { onUpdateSettings { it.copy(audioQuality = q) } },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Playback & Crossfade
-            item(key = "set_playback") {
-                SettingsCard("Playback & Transitions") {
+            // Live "Search settings" bar matching screenshot 5 & 8
+            item(key = "set_search_bar") {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF17171A),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50)),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Crossfade Duration", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = if (settings.crossfadeSeconds == 0) "Off" else "${settings.crossfadeSeconds}s",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Slider(
-                        value = settings.crossfadeSeconds.toFloat(),
-                        onValueChange = { v -> onUpdateSettings { it.copy(crossfadeSeconds = v.toInt()) } },
-                        valueRange = 0f..12f,
-                        steps = 11,
-                        modifier = Modifier.testTag("settings_crossfade_slider"),
-                    )
-                    SettingsToggleRow(
-                        title = "Smooth Fade on Play / Pause",
-                        subtitle = "Gently ramps volume instead of abrupt cuts",
-                        checked = settings.fadeOnPlayPause,
-                        onCheckedChange = { c -> onUpdateSettings { it.copy(fadeOnPlayPause = c) } },
-                    )
-                    SettingsToggleRow(
-                        title = "Gapless Queue Preloading",
-                        subtitle = "Prepares next queue item in advance",
-                        checked = settings.gaplessPlayback,
-                        onCheckedChange = { c -> onUpdateSettings { it.copy(gaplessPlayback = c) } },
-                    )
-                    SettingsToggleRow(
-                        title = "Autoplay Similar Tracks",
-                        subtitle = "Continues playback when queue finishes",
-                        checked = settings.autoplayEnabled,
-                        onCheckedChange = { c -> onUpdateSettings { it.copy(autoplayEnabled = c) } },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(onClick = onOpenEqualizer, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open Equalizer & Bass Boost")
-                    }
-                }
-            }
-
-            // Appearance & Performance
-            item(key = "set_theme") {
-                SettingsCard("Theme, Typography & Performance") {
-                    Text("Theme", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ThemePreference.entries.forEach { t ->
-                            ChoiceChip(
-                                label = t.label,
-                                selected = settings.themePreference == t,
-                                onClick = { onUpdateSettings { it.copy(themePreference = t) } },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Font Scale & Style", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FontPreference.entries.forEach { f ->
-                            ChoiceChip(
-                                label = f.label,
-                                selected = settings.fontPreference == f,
-                                onClick = { onUpdateSettings { it.copy(fontPreference = f) } },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    SettingsToggleRow(
-                        title = "Reduced Motion / Low-End Mode",
-                        subtitle = "Lightweight transitions and minimal blur for affordable devices",
-                        checked = settings.reducedMotion,
-                        onCheckedChange = { c -> onUpdateSettings { it.copy(reducedMotion = c) } },
-                    )
-                }
-            }
-
-            // Downloads & Storage
-            item(key = "set_storage") {
-                SettingsCard("Downloads & Storage") {
-                    SettingsToggleRow(
-                        title = "Prefer Wi-Fi for Downloads",
-                        subtitle = "Save mobile data when downloading tracks",
-                        checked = settings.downloadOverWifiOnly,
-                        onCheckedChange = { c -> onUpdateSettings { it.copy(downloadOverWifiOnly = c) } },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Offline Cache Used: $storageMb", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedButton(onClick = onOpenDownloads) { Text("Manage") }
-                    }
-                }
-            }
-
-            // Updates
-            item(key = "set_updates") {
-                SettingsCard("Updates & Version") {
-                    Text(
-                        "Installed Version: ${RevenConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    if (!updateCheckMessage.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = updateCheckMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = Color(0xFF8E8E93),
+                            modifier = Modifier.size(18.dp),
                         )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    SettingsToggleRow(
-                        title = "Update Available Notifications",
-                        subtitle = "Notify when a new GitHub Release is published",
-                        checked = settings.updateNotificationsEnabled,
-                        onCheckedChange = { c -> onUpdateSettings { it.copy(updateNotificationsEnabled = c) } },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = onCheckUpdates,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("settings_check_updates"),
-                        ) {
-                            Text("Check for Updates")
+                        Spacer(Modifier.width(10.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (settingsQuery.isEmpty()) {
+                                Text(
+                                    text = "Search settings",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color(0xFF8E8E93),
+                                )
+                            }
+                            BasicTextField(
+                                value = settingsQuery,
+                                onValueChange = { settingsQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = Color.White,
+                                ),
+                                cursorBrush = SolidColor(Color.White),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_search_input"),
+                            )
                         }
-                        if (availableUpdate != null) {
-                            OutlinedButton(
-                                onClick = onOpenUpdatePopup,
-                                modifier = Modifier.weight(1f),
+                        if (settingsQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { settingsQuery = "" },
+                                modifier = Modifier.size(28.dp),
                             ) {
-                                Text("View ${availableUpdate.versionName}")
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = Color(0xFF8E8E93),
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Wrapped + Legal
-            item(key = "set_wrapped_legal") {
-                SettingsCard("Wrapped & Legal") {
-                    if (remainingWrapped > 0) {
-                        Text(
-                            text = "Listen to $remainingWrapped more unique songs to discover your Wrapped.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Button(
-                            onClick = onOpenWrapped,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_open_wrapped"),
-                        ) {
-                            Text("Open REVEN Wrapped")
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = onOpenTerms, modifier = Modifier.weight(1f)) {
-                            Text("Terms of Use")
-                        }
-                        OutlinedButton(onClick = onOpenAbout, modifier = Modifier.weight(1f)) {
-                            Text("About REVEN")
+            // Recommended for you card matching screenshot 8
+            if (normalized.isBlank()) {
+                item(key = "set_recommended") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF141418),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
+                            Text(
+                                text = "Recommended for you",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF9A9AA2),
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+                            )
+                            RecommendedRow(
+                                icon = Icons.Rounded.FileUpload,
+                                title = "Bring your playlists over",
+                                subtitle = "Settings > Integrations",
+                                onClick = onOpenImport,
+                            )
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.07f),
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                            )
+                            RecommendedRow(
+                                icon = Icons.Rounded.Headphones,
+                                title = "Tune spatial audio & equalizer",
+                                subtitle = "Settings > Audio Lab",
+                                onClick = onOpenEqualizer,
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(120.dp))
+
+                // Clean Audio Lab pill row matching screenshot 8
+                item(key = "set_audio_lab") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF141418),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable(onClick = onOpenEqualizer),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF232328)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Equalizer,
+                                    contentDescription = "Audio Lab",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Audio Lab",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                )
+                                if (settings.equalizerEnabled) {
+                                    Text(
+                                        text = "Equalizer active",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF9A9AA2),
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = Color(0xFF9A9AA2),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Now playing (Layout & Theme)
+            if (matchesQuery("now playing", "player", "style", "vinyl", "bedside", "layout")) {
+                item(key = "set_now_playing") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.PlayCircleOutline,
+                        title = "Now playing",
+                        expanded = isSectionExpanded("now_playing"),
+                        onToggle = { toggleSection("now_playing") },
+                    ) {
+                        Text("Now Playing Layout", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PlayerStyle.entries.forEach { ps ->
+                                ChoiceChip(
+                                    label = ps.label,
+                                    selected = settings.playerStyle == ps,
+                                    onClick = { onUpdateSettings { it.copy(playerStyle = ps) } },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // App behaviour (Crossfade, Smooth Fade, Gapless, Autoplay)
+            if (matchesQuery("app behaviour", "playback", "crossfade", "fade", "gapless", "autoplay", "transitions")) {
+                item(key = "set_behaviour") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Settings,
+                        title = "App behaviour",
+                        expanded = isSectionExpanded("behaviour"),
+                        onToggle = { toggleSection("behaviour") },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Crossfade Duration", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                            Text(
+                                text = if (settings.crossfadeSeconds == 0) "Off" else "${settings.crossfadeSeconds}s",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                            )
+                        }
+                        Slider(
+                            value = settings.crossfadeSeconds.toFloat(),
+                            onValueChange = { v -> onUpdateSettings { it.copy(crossfadeSeconds = v.toInt()) } },
+                            valueRange = 0f..12f,
+                            steps = 11,
+                            modifier = Modifier.testTag("settings_crossfade_slider"),
+                        )
+                        SettingsToggleRow(
+                            title = "Smooth Fade on Play / Pause",
+                            subtitle = "Gently ramps volume instead of abrupt cuts",
+                            checked = settings.fadeOnPlayPause,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(fadeOnPlayPause = c) } },
+                        )
+                        SettingsToggleRow(
+                            title = "Gapless Queue Preloading",
+                            subtitle = "Prepares next queue item in advance",
+                            checked = settings.gaplessPlayback,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(gaplessPlayback = c) } },
+                        )
+                        SettingsToggleRow(
+                            title = "Autoplay Similar Tracks",
+                            subtitle = "Continues playback when queue finishes",
+                            checked = settings.autoplayEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(autoplayEnabled = c) } },
+                        )
+                    }
+                }
+            }
+
+            // Customisation (Theme, Fonts, Low-end mode)
+            if (matchesQuery("customisation", "customization", "theme", "font", "reduced motion", "black", "amoled", "appearance")) {
+                item(key = "set_customisation") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Palette,
+                        title = "Customisation",
+                        expanded = isSectionExpanded("customisation"),
+                        onToggle = { toggleSection("customisation") },
+                    ) {
+                        Text("Theme", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ThemePreference.entries.forEach { t ->
+                                ChoiceChip(
+                                    label = t.label,
+                                    selected = settings.themePreference == t,
+                                    onClick = { onUpdateSettings { it.copy(themePreference = t) } },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("Font Scale & Style", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FontPreference.entries.forEach { f ->
+                                ChoiceChip(
+                                    label = f.label,
+                                    selected = settings.fontPreference == f,
+                                    onClick = { onUpdateSettings { it.copy(fontPreference = f) } },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        SettingsToggleRow(
+                            title = "Low-End Performance Mode",
+                            subtitle = "Lightweight animations and minimal blur",
+                            checked = settings.reducedMotion,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(reducedMotion = c) } },
+                        )
+                    }
+                }
+            }
+
+            // Storage
+            if (matchesQuery("storage", "download", "cache", "wifi", "offline")) {
+                item(key = "set_storage") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Storage,
+                        title = "Storage",
+                        expanded = isSectionExpanded("storage"),
+                        onToggle = { toggleSection("storage") },
+                    ) {
+                        SettingsToggleRow(
+                            title = "Prefer Wi-Fi for Downloads",
+                            subtitle = "Save mobile data when downloading tracks",
+                            checked = settings.downloadOverWifiOnly,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(downloadOverWifiOnly = c) } },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Offline Storage Used: $storageMb", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                            OutlinedButton(onClick = onOpenDownloads, shape = RoundedCornerShape(50)) { Text("Manage") }
+                        }
+                    }
+                }
+            }
+
+            // Integrations
+            if (matchesQuery("integrations", "import", "spotify", "youtube", "jiosaavn", "playlist")) {
+                item(key = "set_integrations") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Extension,
+                        title = "Integrations",
+                        expanded = isSectionExpanded("integrations"),
+                        onToggle = { toggleSection("integrations") },
+                    ) {
+                        Text(
+                            text = "Stream high-quality audio via JioSaavn, YouTube Music, Audius & Internet Archive, or import public Spotify / M3U / CSV playlists.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9A9AA2),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onOpenImport,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Open Library & Importer")
+                        }
+                    }
+                }
+            }
+
+            // Audio quality
+            if (matchesQuery("audio", "quality", "bitrate", "streaming", "youtube", "jiosaavn", "kbps", "data saver")) {
+                item(key = "set_quality") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.GraphicEq,
+                        title = "Audio quality",
+                        expanded = isSectionExpanded("quality"),
+                        onToggle = { toggleSection("quality") },
+                    ) {
+                        Text(
+                            text = if (playbackState.currentTrack?.sourceProvider == "iTunes Preview") {
+                                "Current track source supports Standard preview stream only."
+                            } else {
+                                "Select preferred JioSaavn, YouTube Music & streaming bitrate."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9A9AA2),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            supportedQualities.forEach { q ->
+                                ChoiceChip(
+                                    label = "${q.label} (${q.detail})",
+                                    selected = settings.audioQuality == q,
+                                    onClick = { onUpdateSettings { it.copy(audioQuality = q) } },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Updates & Legal
+            if (matchesQuery("update", "version", "release", "github", "wrapped", "terms", "about", "legal")) {
+                item(key = "set_updates") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = "Updates & Legal",
+                        expanded = isSectionExpanded("updates"),
+                        onToggle = { toggleSection("updates") },
+                    ) {
+                        Text(
+                            "Installed Version: ${RevenConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        if (!updateCheckMessage.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = updateCheckMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SettingsToggleRow(
+                            title = "Update Available Notifications",
+                            subtitle = "Notify when a new GitHub Release is published",
+                            checked = settings.updateNotificationsEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(updateNotificationsEnabled = c) } },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = onCheckUpdates,
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color.Black,
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_check_updates"),
+                            ) {
+                                Text("Check Updates", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (availableUpdate != null) {
+                                OutlinedButton(
+                                    onClick = onOpenUpdatePopup,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("View ${availableUpdate.versionName}")
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                        Spacer(Modifier.height(14.dp))
+
+                        if (remainingWrapped > 0) {
+                            Text(
+                                text = "Listen to $remainingWrapped more unique songs to discover your Wrapped.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9A9AA2),
+                            )
+                        } else {
+                            Button(
+                                onClick = onOpenWrapped,
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color.Black,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_wrapped"),
+                            ) {
+                                Text("Open REVEN Wrapped", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = onOpenTerms, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)) {
+                                Text("Terms of Use")
+                            }
+                            OutlinedButton(onClick = onOpenAbout, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)) {
+                                Text("About REVEN")
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsAccordionPill(
+    icon: ImageVector,
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xFF141418),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF232328)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = Color(0xFF8E8E93),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                ) {
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                    Spacer(Modifier.height(12.dp))
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendedRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -325,7 +799,7 @@ fun EqualizerScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "eq_toggle") {
-                SettingsCard("Audio Effects Engine") {
+                SettingsCard(title = "Audio Effects Engine") {
                     SettingsToggleRow(
                         title = "Enable Equalizer & Bass Boost",
                         subtitle = if (playbackState.eqSupported) {
@@ -342,7 +816,7 @@ fun EqualizerScreen(
             if (playbackState.eqSupported) {
                 if (presetNames.isNotEmpty()) {
                     item(key = "eq_presets") {
-                        SettingsCard("Presets") {
+                        SettingsCard(title = "Presets") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -360,7 +834,7 @@ fun EqualizerScreen(
                 }
 
                 item(key = "eq_bass") {
-                    SettingsCard("Bass Boost") {
+                    SettingsCard(title = "Bass Boost") {
                         Text(
                             text = "Strength: ${settings.bassBoostStrength / 10}%",
                             style = MaterialTheme.typography.titleSmall,
@@ -375,7 +849,7 @@ fun EqualizerScreen(
                 }
 
                 item(key = "eq_bands") {
-                    SettingsCard("Frequency Bands") {
+                    SettingsCard(title = "Frequency Bands") {
                         val minMb = playbackState.eqMinLevelMb.toFloat()
                         val maxMb = playbackState.eqMaxLevelMb.toFloat()
                         playbackState.eqBandLabels.forEachIndexed { idx, label ->
@@ -406,20 +880,35 @@ fun EqualizerScreen(
 }
 
 @Composable
-private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+private fun SettingsCard(
+    title: String,
+    icon: ImageVector? = null,
+    content: @Composable () -> Unit,
+) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = Color(0xFF141418),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
+            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             content()
         }
@@ -456,16 +945,18 @@ private fun ChoiceChip(
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (selected) Color.White else Color(0xFF1E1E24),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
         )
     }
 }

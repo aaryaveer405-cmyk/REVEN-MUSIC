@@ -60,6 +60,7 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val downloadManager = container.downloadManager
     private val playerController = container.playerController
     private val updateService = container.updateService
+    private val localAudioImporter = container.localAudioImporter
 
     val userProfile: StateFlow<UserProfile> = preferences.userProfile
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserProfile())
@@ -73,6 +74,9 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val downloadedTracks: StateFlow<List<Track>> = repository.downloadedTracks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val cachedTracks: StateFlow<List<Track>> = repository.cachedTracks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val downloads: StateFlow<List<DownloadItem>> = downloadManager.downloads
@@ -92,6 +96,12 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
 
     val uniqueSongsCount: StateFlow<Int> = repository.uniqueSongsCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val weightedTopArtists: StateFlow<List<String>> = repository.weightedTopArtists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val forgottenFavorites: StateFlow<List<Track>> = repository.forgottenFavorites
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val monthlyWrapped: StateFlow<WrappedSummary> = repository.observeMonthlyWrapped()
         .stateIn(
@@ -142,6 +152,12 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _alternativeSources = MutableStateFlow<List<Track>>(emptyList())
+    val alternativeSources: StateFlow<List<Track>> = _alternativeSources.asStateFlow()
+
+    private val _isLoadingSources = MutableStateFlow(false)
+    val isLoadingSources: StateFlow<Boolean> = _isLoadingSources.asStateFlow()
+
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
     private var lastLoadedLyricsTrackId: String? = null
@@ -189,9 +205,14 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             _isHomeLoading.value = true
             val stats = listeningStats.value
             val topGenres = stats.topGenres.map { it.genre }
-            val topArtists = stats.topArtists.map { it.artist }
+            val topArtists = weightedTopArtists.value.ifEmpty { stats.topArtists.map { it.artist } }
+            val likedGenres = likedTracks.value.map { it.genre }.filter { it.isNotBlank() }.distinct()
             val feed = runCatching {
-                catalogEngine.loadHomeFeed(topGenres = topGenres, topArtists = topArtists)
+                catalogEngine.loadHomeFeed(
+                    topGenres = topGenres,
+                    topArtists = topArtists,
+                    likedGenres = likedGenres,
+                )
             }.getOrElse {
                 HomeFeedData(isOfflineOrEmpty = true)
             }
@@ -207,6 +228,12 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     fun saveProfile(name: String, listenerId: String, avatarUri: String?) {
         viewModelScope.launch {
             preferences.saveProfile(name, listenerId, avatarUri)
+        }
+    }
+
+    fun updateUserName(name: String) {
+        viewModelScope.launch {
+            preferences.updateUserName(name)
         }
     }
 
@@ -303,6 +330,34 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     fun clearQueue() = playerController.clearQueue()
     fun jumpToQueueIndex(index: Int) = playerController.jumpToQueueIndex(index)
     fun dismissPlayerError() = playerController.dismissError()
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        playerController.setSleepTimerMinutes(minutes)
+        if (minutes > 0) showMessage("Sleep timer set for $minutes min")
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        playerController.setSleepTimerEndOfTrack()
+        showMessage("Sleep timer set for end of track")
+    }
+
+    fun cancelSleepTimer() {
+        playerController.cancelSleepTimer()
+        showMessage("Sleep timer turned off")
+    }
+
+    fun toggleKeepScreenOn() {
+        playerController.toggleKeepScreenOn()
+    }
+
+    fun startRadio(track: Track) {
+        viewModelScope.launch {
+            showMessage("Starting radio from \"${track.title}\"...")
+            val recs = runCatching { catalogEngine.getRecommendationsForTrack(track, 16) }.getOrDefault(emptyList())
+            val radioQueue = (listOf(track) + recs).distinctBy { it.id }
+            playerController.playQueue(radioQueue, 0, shuffle = false)
+        }
+    }
 
     // Lyrics
     fun fetchLyrics(track: Track) {
@@ -426,6 +481,55 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearImportState() {
         _importState.value = ImportUiState()
+    }
+
+    fun importLocalAudioFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val imported = runCatching { localAudioImporter.importLocalAudioUris(uris) }.getOrDefault(emptyList())
+            if (imported.isEmpty()) {
+                showMessage("Could not read selected audio files.")
+                return@launch
+            }
+            imported.forEach { repository.ensureTrackSaved(it) }
+            val existingDevicePl = playlists.value.firstOrNull { it.name == "Device Audio" }
+            if (existingDevicePl != null) {
+                imported.forEach { track ->
+                    if (existingDevicePl.tracks.none { it.id == track.id }) {
+                        repository.addTrackToPlaylist(existingDevicePl.id, track)
+                    }
+                }
+            } else {
+                repository.createPlaylist(
+                    name = "Device Audio",
+                    description = "Local files added via Storage Access Framework",
+                    initialTracks = imported,
+                    isImported = true,
+                    importSource = "Local Device",
+                )
+            }
+            showMessage("Added ${imported.size} local track${if (imported.size == 1) "" else "s"} to Device Audio")
+        }
+    }
+
+    fun loadAlternativeSources(track: Track) {
+        viewModelScope.launch {
+            _isLoadingSources.value = true
+            _alternativeSources.value = emptyList()
+            val sources = runCatching { catalogEngine.findAlternativeSources(track) }.getOrDefault(emptyList())
+            _alternativeSources.value = sources
+            _isLoadingSources.value = false
+        }
+    }
+
+    fun clearAlternativeSources() {
+        _alternativeSources.value = emptyList()
+        _isLoadingSources.value = false
+    }
+
+    fun switchPlaybackTrackSource(newTrack: Track) {
+        playTrackNow(newTrack)
+        showMessage("Switched stream source to ${newTrack.sourceProvider}")
     }
 
     // Downloads

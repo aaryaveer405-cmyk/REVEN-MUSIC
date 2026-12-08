@@ -9,12 +9,15 @@ import com.example.data.local.RevenDatabase
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.remote.AudiusProvider
 import com.example.data.remote.CatalogEngine
+import com.example.data.remote.DeezerProvider
 import com.example.data.remote.GitHubUpdateService
 import com.example.data.remote.InternetArchiveProvider
 import com.example.data.remote.ItunesMetadataProvider
+import com.example.data.remote.LocalAudioImporter
 import com.example.data.remote.LrclibLyricsProvider
 import com.example.data.remote.LyricsEngine
 import com.example.data.remote.LyricsOvhProvider
+import com.example.data.remote.PipedYouTubeProvider
 import com.example.data.remote.PlaylistImporter
 import com.example.data.repository.RevenRepository
 import com.example.player.RevenDownloadManager
@@ -45,13 +48,20 @@ class AppContainer(application: Application) {
         )
     }
 
+    val jioSaavnProvider: com.example.data.remote.JioSaavnProvider by lazy { com.example.data.remote.JioSaavnProvider(okHttpClient) }
     val audiusProvider: AudiusProvider by lazy { AudiusProvider(okHttpClient) }
+    val deezerProvider: DeezerProvider by lazy { DeezerProvider(okHttpClient) }
+    val pipedYouTubeProvider: PipedYouTubeProvider by lazy { PipedYouTubeProvider(okHttpClient) }
     val archiveProvider: InternetArchiveProvider by lazy { InternetArchiveProvider(okHttpClient) }
     val itunesProvider: ItunesMetadataProvider by lazy { ItunesMetadataProvider(okHttpClient) }
+    val localAudioImporter: LocalAudioImporter by lazy { LocalAudioImporter(application) }
 
     val catalogEngine: CatalogEngine by lazy {
         CatalogEngine(
+            jioSaavnProvider = jioSaavnProvider,
             audiusProvider = audiusProvider,
+            deezerProvider = deezerProvider,
+            pipedYouTubeProvider = pipedYouTubeProvider,
             archiveProvider = archiveProvider,
             itunesProvider = itunesProvider,
             trackDao = database.trackDao(),
@@ -82,6 +92,7 @@ class AppContainer(application: Application) {
             okHttpClient = okHttpClient,
             downloadDao = database.downloadDao(),
             trackDao = database.trackDao(),
+            catalogEngine = catalogEngine,
         )
     }
 

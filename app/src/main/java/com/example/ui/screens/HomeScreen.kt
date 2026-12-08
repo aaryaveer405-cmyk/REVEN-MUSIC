@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,14 +27,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,16 +45,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.remote.HomeFeedData
 import com.example.domain.model.Album
@@ -60,7 +73,7 @@ import com.example.ui.components.RevenLogoMark
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
-import java.util.Calendar
+import com.example.ui.components.rememberArtworkAccentColor
 
 @Composable
 fun HomeScreen(
@@ -69,6 +82,7 @@ fun HomeScreen(
     isLoading: Boolean,
     playbackState: PlaybackUiState,
     recentlyPlayed: List<Track>,
+    forgottenFavorites: List<Track>,
     listeningStats: ListeningStats,
     reducedMotion: Boolean,
     onRefresh: () -> Unit,
@@ -82,32 +96,38 @@ fun HomeScreen(
     onOpenProfile: () -> Unit,
     onOpenHistory: () -> Unit,
 ) {
-    val greeting = remember {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        when {
-            hour < 12 -> "Good morning"
-            hour < 17 -> "Good afternoon"
-            else -> "Good evening"
-        }
+    val heroTrack = remember(feed, playbackState.currentTrack, recentlyPlayed) {
+        feed.becauseArtistTracks.firstOrNull()
+            ?: feed.quickPicks.firstOrNull()
+            ?: feed.trending.firstOrNull()
+            ?: playbackState.currentTrack
+            ?: recentlyPlayed.firstOrNull()
+    }
+    val heroAccent = rememberArtworkAccentColor(
+        artworkUrl = heroTrack?.artworkUrl ?: playbackState.currentTrack?.artworkUrl,
+        fallbackColor = MaterialTheme.colorScheme.primary,
+    )
+    val videoTracks = remember(feed) {
+        (feed.trending + feed.discovery).filter { it.isVideoAvailable }
     }
     val moods = remember {
         listOf("Electronic", "Ambient", "Lo-Fi", "Hip-Hop", "Indie", "Synthwave", "House", "Jazz")
     }
-    val videoTracks = remember(feed) {
-        (feed.trending + feed.discovery).filter { it.isVideoAvailable }
-    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        AmbientGradientBackdrop(reducedMotion = reducedMotion)
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        AmbientGradientBackdrop(
+            accentColor = heroAccent,
+            reducedMotion = reducedMotion,
+        )
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("home_feed_list"),
-            contentPadding = PaddingValues(bottom = 160.dp, top = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 160.dp, top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Top editorial greeting bar
+            // Mochy-style minimal top bar: REVEN mark + "Home" + refresh + profile icon
             item(key = "home_header") {
                 Row(
                     modifier = Modifier
@@ -115,22 +135,17 @@ fun HomeScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RevenLogoMark(size = 38.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (userProfile.name.isNotBlank()) "$greeting, ${userProfile.name}" else greeting,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "REVEN Audio",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    RevenLogoMark(size = 30.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Home",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
                     IconButton(
                         onClick = onRefresh,
                         modifier = Modifier
@@ -145,10 +160,9 @@ fun HomeScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                            .background(Color(0xFF1A1A1E))
                             .clickable(onClick = onOpenProfile)
                             .testTag("home_profile_avatar"),
                         contentAlignment = Alignment.Center,
@@ -165,15 +179,374 @@ fun HomeScreen(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = "Open profile",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
             }
 
-            // Moods & Genres strip
+            // Hero "Because you listen to <Artist>" / Featured spotlight card (matches 00:03, 00:07-00:09)
+            if (heroTrack != null) {
+                item(key = "hero_spotlight") {
+                    val basedOnArtist = feed.becauseArtistName
+                        ?: listeningStats.topArtists.firstOrNull()?.artist
+                    val heroQueue = (feed.becauseArtistTracks + feed.quickPicks + feed.trending)
+                        .distinctBy { it.id }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(224.dp)
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xFF141418))
+                            .clickable { onTrackClick(heroTrack, heroQueue) }
+                            .testTag("home_hero_card"),
+                    ) {
+                        if (heroTrack.artworkUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = heroTrack.artworkUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .alpha(0.42f),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 0.18f),
+                                            Color.Black.copy(alpha = 0.62f),
+                                            Color.Black.copy(alpha = 0.92f),
+                                        )
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.Bottom,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (basedOnArtist != null) "Because you listen to" else "Spotlight pick",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                )
+                                if (basedOnArtist != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    TrackArtwork(
+                                        artworkUrl = heroTrack.artworkUrl,
+                                        contentDescription = basedOnArtist,
+                                        size = 20.dp,
+                                        cornerRadius = 10.dp,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = basedOnArtist,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = heroTrack.title,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 30.sp,
+                                ),
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = heroTrack.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFFE5E5EA),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { onTrackClick(heroTrack, heroQueue) }
+                                        .testTag("hero_play_button"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "Play",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color(0xFF0A0A0C),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0A0A0C),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // REAL Recently Played > (matches 00:02, 00:03, 00:08, 00:09)
+            if (recentlyPlayed.isNotEmpty()) {
+                item(key = "recently_played") {
+                    SectionHeader(
+                        title = "Recently Played",
+                        showChevron = true,
+                        onAction = onOpenHistory,
+                    )
+                    HorizontalTrackCarousel(
+                        tracks = recentlyPlayed.take(12),
+                        currentTrackId = playbackState.currentTrack?.id,
+                        onTrackClick = { t -> onTrackClick(t, recentlyPlayed) },
+                        onTrackMore = onTrackMore,
+                    )
+                }
+            }
+
+            // REAL Most Played > (ranked 3-row columns: 1,2,3 | 4,5,6 — matches 00:03, 00:05, 00:06)
+            if (listeningStats.topSongs.isNotEmpty()) {
+                item(key = "most_played_ranked") {
+                    SectionHeader(
+                        title = "Most Played",
+                        showChevron = true,
+                        onAction = onOpenHistory,
+                    )
+                    val topTracks = listeningStats.topSongs.map { it.track }
+                    val rankedColumns = remember(listeningStats.topSongs) {
+                        listeningStats.topSongs.chunked(3)
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        items(rankedColumns.size) { colIndex ->
+                            val colItems = rankedColumns[colIndex]
+                            Column(
+                                modifier = Modifier.width(304.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                colItems.forEachIndexed { rowIdx, stat ->
+                                    val rank = colIndex * 3 + rowIdx + 1
+                                    val isCurrent = playbackState.currentTrack?.id == stat.track.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onTrackClick(stat.track, topTracks) }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("most_played_rank_$rank"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "$rank",
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.width(28.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        TrackArtwork(stat.track.artworkUrl, stat.track.title, size = 50.dp, cornerRadius = 10.dp)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stat.track.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = stat.track.artist,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onTrackMore(stat.track) },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreHoriz,
+                                                contentDescription = "Track options",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Picks 4-row horizontal column grid
+            val quickPickList = feed.quickPicks.ifEmpty { feed.trending.take(16) }
+            if (quickPickList.isNotEmpty()) {
+                item(key = "quick_picks") {
+                    SectionHeader(
+                        title = "Quick Picks",
+                        subtitle = if (feed.becauseArtistName != null) "Tuned from your rotation" else "Instant radio starters",
+                    )
+                    val columns = remember(quickPickList) { quickPickList.chunked(4) }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(columns.size) { colIdx ->
+                            val colTracks = columns[colIdx]
+                            Column(
+                                modifier = Modifier.width(292.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                colTracks.forEach { track ->
+                                    val isCurrent = playbackState.currentTrack?.id == track.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                else Color(0xFF121214).copy(alpha = 0.72f)
+                                            )
+                                            .clickable { onTrackClick(track, quickPickList) }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("quick_pick_${track.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        TrackArtwork(track.artworkUrl, track.title, size = 48.dp, cornerRadius = 8.dp)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                                ),
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onTrackMore(track) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreHoriz,
+                                                contentDescription = "Track options",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // "More like <Avatar> <Artist>" (matches 00:04-00:06)
+            val topArtist = feed.becauseArtistName ?: listeningStats.topArtists.firstOrNull()?.artist
+            val topArtistArt = listeningStats.topArtists.firstOrNull()?.artworkUrl
+                ?: feed.recommendedArtists.firstOrNull()?.imageUrl
+            val becauseList = feed.becauseArtistTracks.ifEmpty { feed.moodTracks.entries.firstOrNull()?.value.orEmpty() }
+            if (topArtist != null && becauseList.isNotEmpty()) {
+                item(key = "more_like_artist") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrackArtwork(
+                            artworkUrl = topArtistArt,
+                            contentDescription = topArtist,
+                            size = 38.dp,
+                            cornerRadius = 19.dp,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "More like",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = topArtist,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    HorizontalTrackCarousel(
+                        tracks = becauseList,
+                        currentTrackId = playbackState.currentTrack?.id,
+                        onTrackClick = { t -> onTrackClick(t, becauseList) },
+                        onTrackMore = onTrackMore,
+                    )
+                }
+            }
+
+            // History > compact list on Home (matches 00:04-00:06)
+            if (recentlyPlayed.isNotEmpty()) {
+                item(key = "home_history_header") {
+                    SectionHeader(
+                        title = "History",
+                        showChevron = true,
+                        onAction = onOpenHistory,
+                    )
+                }
+                items(recentlyPlayed.take(4), key = { "home_hist_${it.id}" }) { track ->
+                    TrackRowItem(
+                        track = track,
+                        isCurrent = playbackState.currentTrack?.id == track.id,
+                        isPlaying = playbackState.isPlaying,
+                        onClick = { onTrackClick(track, recentlyPlayed) },
+                        onMoreClick = { onTrackMore(track) },
+                    )
+                }
+            }
+
+            // Mood & Genre pills
             item(key = "mood_chips") {
+                SectionHeader(title = "Browse Vibes")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -181,9 +554,8 @@ fun HomeScreen(
                     items(moods, key = { it }) { mood ->
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = Color(0xFF1A1A1E),
                             modifier = Modifier
-                                .border(0.8.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
                                 .clip(RoundedCornerShape(50))
                                 .clickable { onMoodClick(mood) }
                                 .testTag("mood_chip_$mood"),
@@ -199,127 +571,17 @@ fun HomeScreen(
                 }
             }
 
-            // Continue Listening card (only if a track is loaded and paused)
-            val activeTrack = playbackState.currentTrack
-            if (activeTrack != null) {
-                item(key = "continue_listening") {
-                    SectionHeader(title = "Continue Listening")
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable(onClick = onResumeCurrent)
-                            .testTag("continue_listening_card"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TrackArtwork(activeTrack.artworkUrl, activeTrack.title, size = 56.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeTrack.title,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = activeTrack.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .clickable(onClick = onResumeCurrent),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (playbackState.isPlaying) "Pause" else "Resume",
-                                    tint = Color.White,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // REAL Recently Played (only when user has real plays)
-            if (recentlyPlayed.isNotEmpty()) {
-                item(key = "recently_played") {
+            // Forgotten Favorites
+            if (forgottenFavorites.isNotEmpty()) {
+                item(key = "forgotten_favorites") {
                     SectionHeader(
-                        title = "Recently Played",
-                        actionLabel = "History",
-                        onAction = onOpenHistory,
+                        title = "Forgotten Favorites",
+                        subtitle = "Liked songs ready for a spin again",
                     )
                     HorizontalTrackCarousel(
-                        tracks = recentlyPlayed.take(12),
+                        tracks = forgottenFavorites,
                         currentTrackId = playbackState.currentTrack?.id,
-                        onTrackClick = { t -> onTrackClick(t, recentlyPlayed) },
-                        onTrackMore = onTrackMore,
-                    )
-                }
-            }
-
-            // REAL Heavy Rotation & Most Played (only when real history exists)
-            if (listeningStats.topSongs.isNotEmpty()) {
-                item(key = "heavy_rotation") {
-                    SectionHeader(
-                        title = "Your Heavy Rotation",
-                        subtitle = "${listeningStats.totalPlays} meaningful plays logged",
-                    )
-                    val topList = listeningStats.topSongs.map { it.track }
-                    HorizontalTrackCarousel(
-                        tracks = topList,
-                        currentTrackId = playbackState.currentTrack?.id,
-                        onTrackClick = { t -> onTrackClick(t, topList) },
-                        onTrackMore = onTrackMore,
-                    )
-                }
-            }
-
-            // REAL Because You Listen To / Made For You (strictly gated behind real listening activity)
-            val topArtist = listeningStats.topArtists.firstOrNull()
-            if (topArtist != null && feed.moodTracks.isNotEmpty()) {
-                val firstGenreEntry = feed.moodTracks.entries.firstOrNull()
-                if (firstGenreEntry != null) {
-                    item(key = "because_you_listen") {
-                        SectionHeader(
-                            title = "Because You Listen to ${topArtist.artist}",
-                            subtitle = "Curated around ${firstGenreEntry.key}",
-                        )
-                        HorizontalTrackCarousel(
-                            tracks = firstGenreEntry.value,
-                            currentTrackId = playbackState.currentTrack?.id,
-                            onTrackClick = { t -> onTrackClick(t, firstGenreEntry.value) },
-                            onTrackMore = onTrackMore,
-                        )
-                    }
-                }
-            }
-
-            if (listeningStats.uniqueSongsCount >= 3 && feed.moodTracks.size >= 2) {
-                val secondGenre = feed.moodTracks.entries.elementAt(1)
-                item(key = "made_for_you") {
-                    SectionHeader(
-                        title = "Made For You",
-                        subtitle = "Tailored ${secondGenre.key} discovery",
-                    )
-                    HorizontalTrackCarousel(
-                        tracks = secondGenre.value,
-                        currentTrackId = playbackState.currentTrack?.id,
-                        onTrackClick = { t -> onTrackClick(t, secondGenre.value) },
+                        onTrackClick = { t -> onTrackClick(t, forgottenFavorites) },
                         onTrackMore = onTrackMore,
                     )
                 }
@@ -327,30 +589,16 @@ fun HomeScreen(
 
             if (isLoading && feed.trending.isEmpty()) {
                 item(key = "home_loading") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 42.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "Loading live music catalogs...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    HomeShimmerSkeleton(reducedMotion = reducedMotion)
                 }
             } else if (feed.isOfflineOrEmpty && feed.trending.isEmpty()) {
                 item(key = "home_offline") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
+                        color = Color(0xFF121214),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Column(
                             modifier = Modifier.padding(22.dp),
@@ -369,6 +617,7 @@ fun HomeScreen(
                                 "Play your downloaded tracks in Library or reconnect to browse live music.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                             Spacer(Modifier.height(14.dp))
                             Button(onClick = onRefresh) { Text("Retry") }
@@ -377,13 +626,10 @@ fun HomeScreen(
                 }
             }
 
-            // General Discovery: Trending Music
+            // Trending Music
             if (feed.trending.isNotEmpty()) {
                 item(key = "trending_header") {
-                    SectionHeader(
-                        title = "Trending Music",
-                        subtitle = "Live independent & rising charts",
-                    )
+                    SectionHeader(title = "Trending Music", showChevron = false)
                     HorizontalTrackCarousel(
                         tracks = feed.trending.take(12),
                         currentTrackId = playbackState.currentTrack?.id,
@@ -393,7 +639,7 @@ fun HomeScreen(
                 }
             }
 
-            // Recommended Artists
+            // Artists
             if (feed.recommendedArtists.isNotEmpty()) {
                 item(key = "recommended_artists") {
                     SectionHeader(
@@ -406,7 +652,7 @@ fun HomeScreen(
                         items(feed.recommendedArtists, key = { it.id }) { artist ->
                             Column(
                                 modifier = Modifier
-                                    .width(110.dp)
+                                    .width(106.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { onArtistClick(artist) }
                                     .padding(4.dp)
@@ -416,8 +662,8 @@ fun HomeScreen(
                                 TrackArtwork(
                                     artworkUrl = artist.imageUrl,
                                     contentDescription = artist.name,
-                                    size = 96.dp,
-                                    cornerRadius = 48.dp,
+                                    size = 94.dp,
+                                    cornerRadius = 47.dp,
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -432,7 +678,7 @@ fun HomeScreen(
                 }
             }
 
-            // Recommended Albums
+            // Albums
             if (feed.recommendedAlbums.isNotEmpty()) {
                 item(key = "recommended_albums") {
                     SectionHeader(
@@ -445,7 +691,7 @@ fun HomeScreen(
                         items(feed.recommendedAlbums, key = { it.id }) { album ->
                             Column(
                                 modifier = Modifier
-                                    .width(142.dp)
+                                    .width(144.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { onAlbumClick(album) }
                                     .padding(2.dp)
@@ -454,7 +700,7 @@ fun HomeScreen(
                                 TrackArtwork(
                                     artworkUrl = album.artworkUrl,
                                     contentDescription = album.title,
-                                    size = 138.dp,
+                                    size = 140.dp,
                                     cornerRadius = 14.dp,
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -477,7 +723,6 @@ fun HomeScreen(
                 }
             }
 
-            // Music Videos (only rendered when actually available)
             if (videoTracks.isNotEmpty()) {
                 item(key = "music_videos") {
                     SectionHeader(title = "Music Videos")
@@ -490,15 +735,11 @@ fun HomeScreen(
                 }
             }
 
-            // Discovery List
             if (feed.discovery.isNotEmpty()) {
                 item(key = "discovery_header") {
-                    SectionHeader(
-                        title = "Discover Underground",
-                        subtitle = "Fresh releases across REVEN catalogs",
-                    )
+                    SectionHeader(title = "Discover Underground")
                 }
-                items(feed.discovery.take(10), key = { "disc_${it.id}" }) { track ->
+                items(feed.discovery.take(8), key = { "disc_${it.id}" }) { track ->
                     TrackRowItem(
                         track = track,
                         isCurrent = playbackState.currentTrack?.id == track.id,
@@ -510,13 +751,9 @@ fun HomeScreen(
                 }
             }
 
-            // Creative Commons Archive Gems
             if (feed.archiveGems.isNotEmpty()) {
                 item(key = "archive_header") {
-                    SectionHeader(
-                        title = "Archive Sessions",
-                        subtitle = "Creative Commons & live audio recordings",
-                    )
+                    SectionHeader(title = "Archive Sessions")
                     HorizontalTrackCarousel(
                         tracks = feed.archiveGems,
                         currentTrackId = playbackState.currentTrack?.id,
@@ -544,7 +781,7 @@ private fun HorizontalTrackCarousel(
             val isCurrent = track.id == currentTrackId
             Column(
                 modifier = Modifier
-                    .width(146.dp)
+                    .width(148.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onTrackClick(track) }
                     .padding(2.dp)
@@ -554,7 +791,7 @@ private fun HorizontalTrackCarousel(
                     TrackArtwork(
                         artworkUrl = track.artworkUrl,
                         contentDescription = track.title,
-                        size = 142.dp,
+                        size = 144.dp,
                         cornerRadius = 14.dp,
                     )
                     if (isCurrent) {
@@ -569,7 +806,7 @@ private fun HorizontalTrackCarousel(
                             Icon(
                                 imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = "Currently playing",
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(14.dp),
                             )
                         }
@@ -577,8 +814,8 @@ private fun HorizontalTrackCarousel(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(32.dp)
+                            .padding(6.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.55f))
                             .clickable { onTrackMore(track) },
@@ -611,3 +848,101 @@ private fun HorizontalTrackCarousel(
         }
     }
 }
+
+@Composable
+private fun HomeShimmerSkeleton(reducedMotion: Boolean) {
+    val transition = rememberInfiniteTransition(label = "home_shimmer")
+    val shift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1000f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (reducedMotion) 2400 else 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmer_offset",
+    )
+    val brush = if (reducedMotion) {
+        Brush.linearGradient(listOf(Color(0xFF151519), Color(0xFF1C1C22)))
+    } else {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF141418), Color(0xFF24242B), Color(0xFF141418)),
+            start = androidx.compose.ui.geometry.Offset(shift - 300f, 0f),
+            end = androidx.compose.ui.geometry.Offset(shift, 300f),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        // Hero skeleton card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(216.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(brush),
+        )
+        // Row header placeholder
+        Box(
+            modifier = Modifier
+                .width(160.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(brush),
+        )
+        // Carousel card placeholders
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(136.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(brush),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(104.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(brush),
+                    )
+                }
+            }
+        }
+        // Ranked track list placeholders
+        repeat(4) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(brush),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .width(190.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(brush),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(120.dp)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(brush),
+                    )
+                }
+            }
+        }
+    }
+}
+

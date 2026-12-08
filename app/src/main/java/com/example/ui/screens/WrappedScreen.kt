@@ -115,11 +115,11 @@ fun WrappedScreen(
         val pagerState = rememberPagerState(pageCount = { slides.size })
 
         val slideGradients = listOf(
-            listOf(Color(0xFF3A0F1B), Color(0xFF0A0A0E)),
-            listOf(Color(0xFF1A1436), Color(0xFF070709)),
-            listOf(Color(0xFF2E1A0E), Color(0xFF08080C)),
-            listOf(Color(0xFF0F2B28), Color(0xFF070709)),
-            listOf(Color(0xFF331126), Color(0xFF09090D)),
+            listOf(Color(0xFF20222A), Color(0xFF0A0A0E)),
+            listOf(Color(0xFF1A1D28), Color(0xFF070709)),
+            listOf(Color(0xFF242429), Color(0xFF08080C)),
+            listOf(Color(0xFF162426), Color(0xFF070709)),
+            listOf(Color(0xFF22202A), Color(0xFF09090D)),
             listOf(Color(0xFF1F1F2E), Color(0xFF070709)),
         )
         val gradient = slideGradients[pagerState.currentPage % slideGradients.size]
@@ -455,7 +455,7 @@ private fun shareWrappedSummaryCard(context: Context, summary: WrappedSummary) {
     val bgPaint = Paint().apply {
         shader = LinearGradient(
             0f, 0f, width.toFloat(), height.toFloat(),
-            intArrayOf(0xFF2D0B16.toInt(), 0xFF0A0A0E.toInt(), 0xFF14141D.toInt()),
+            intArrayOf(0xFF1E2028.toInt(), 0xFF0A0A0E.toInt(), 0xFF14141D.toInt()),
             null,
             Shader.TileMode.CLAMP,
         )
@@ -468,7 +468,7 @@ private fun shareWrappedSummaryCard(context: Context, summary: WrappedSummary) {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF2E54.toInt()
+        color = 0xFFE5E5EA.toInt()
         textSize = 38f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }

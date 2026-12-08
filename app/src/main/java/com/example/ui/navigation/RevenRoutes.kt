@@ -18,6 +18,7 @@ sealed interface RevenRoute {
     // Secondary routes
     @Serializable data class PlaylistDetail(val playlistId: String) : RevenRoute
     @Serializable data class CollectionDetail(val mode: String, val title: String) : RevenRoute
+    @Serializable data class LibraryCategory(val category: String) : RevenRoute
     @Serializable data object LikedSongs : RevenRoute
     @Serializable data object Downloads : RevenRoute
     @Serializable data object History : RevenRoute

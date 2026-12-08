@@ -37,6 +37,8 @@ class RevenRepository(
 
     val downloadedTracks: Flow<List<Track>> = trackDao.observeDownloadedTracks().map { list -> list.map { it.toDomain() } }
 
+    val cachedTracks: Flow<List<Track>> = trackDao.observeCachedTracks(500).map { list -> list.map { it.toDomain() } }
+
     val recentSearches: Flow<List<String>> = searchHistoryDao.observeRecentSearches().map { list -> list.map { it.query } }
 
     val playlistsWithTracks: Flow<List<Playlist>> = combine(
@@ -93,6 +95,36 @@ class RevenRepository(
         trackDao.observeCachedTracks(500),
     ) { events, cached ->
         computeStats(events, cached.associate { it.id to it.toDomain() })
+    }
+
+    /**
+     * Weighted taste ranking: combines recency decay (14-day half-life), play duration,
+     * and explicit likes/playlist affinity — just like Mochy's local taste scoring.
+     */
+    val weightedTopArtists: Flow<List<String>> = combine(
+        historyDao.observeAllEvents(),
+        likedTracks,
+    ) { events, liked ->
+        val now = System.currentTimeMillis()
+        val scores = mutableMapOf<String, Double>()
+        events.forEach { ev ->
+            val ageDays = ((now - ev.playedAtMs).coerceAtLeast(0L) / 86_400_000.0)
+            val recencyWeight = kotlin.math.exp(-ageDays / 14.0)
+            val durationWeight = (ev.durationListenedMs / 60_000.0).coerceIn(0.3, 3.0)
+            scores[ev.artist] = (scores[ev.artist] ?: 0.0) + (recencyWeight * durationWeight)
+        }
+        liked.forEach { t ->
+            scores[t.artist] = (scores[t.artist] ?: 0.0) + 3.0
+        }
+        scores.entries.sortedByDescending { it.value }.map { it.key }
+    }
+
+    val forgottenFavorites: Flow<List<Track>> = combine(
+        likedTracks,
+        historyDao.observeRecentEvents(20),
+    ) { liked, recent ->
+        val recentIds = recent.map { it.trackId }.toSet()
+        liked.filter { it.id !in recentIds }.take(10)
     }
 
     fun observeMonthlyWrapped(): Flow<WrappedSummary> {

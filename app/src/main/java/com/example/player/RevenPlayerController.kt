@@ -58,6 +58,7 @@ class RevenPlayerController(
 
     private var positionTickerJob: Job? = null
     private var fadeJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var crossfadeInProgress = false
     private var retryAttempts = 0
 
@@ -160,14 +161,10 @@ class RevenPlayerController(
         retryAttempts = 0
         crossfadeInProgress = false
 
-        scope.launch {
-            ordered.take(25).forEach { repository.ensureTrackSaved(it) }
-        }
-
-        val current = ordered[safeIndex]
+        val initial = ordered[safeIndex]
         _uiState.update {
             it.copy(
-                currentTrack = current,
+                currentTrack = initial,
                 queue = ordered,
                 currentIndex = safeIndex,
                 isBuffering = true,
@@ -175,23 +172,66 @@ class RevenPlayerController(
             )
         }
 
-        executeWithController { mc ->
-            mc.shuffleModeEnabled = shuffle
-            mc.setMediaItems(ordered.map { it.toMediaItem() }, safeIndex, 0L)
-            mc.prepare()
-            if (currentSettings.fadeOnPlayPause) {
-                mc.volume = 0f
-            } else {
-                mc.volume = userTargetVolume
+        scope.launch {
+            ordered.take(25).forEach { repository.ensureTrackSaved(it) }
+            var resolvedCurrent = catalogEngine.resolvePlayableTrack(initial, currentSettings.audioQuality)
+            if (!isPlayableMediaUri(resolvedCurrent)) {
+                resolvedCurrent = catalogEngine.resolvePlayableTrack(
+                    track = initial,
+                    quality = currentSettings.audioQuality,
+                    forceReSearch = true,
+                )
             }
-            mc.playWhenReady = true
-            mc.play()
-            if (currentSettings.fadeOnPlayPause) {
-                fadeVolume(mc, 0f, userTargetVolume, 350L)
+            if (!isPlayableMediaUri(resolvedCurrent)) {
+                _uiState.update {
+                    it.copy(
+                        isBuffering = false,
+                        errorMessage = "Stream unavailable right now. Check connection or try another source.",
+                    )
+                }
+                return@launch
             }
-            persistQueueSnapshot(mc)
+            if (safeIndex in queueTracks.indices) {
+                queueTracks[safeIndex] = resolvedCurrent
+                _uiState.update {
+                    it.copy(
+                        currentTrack = resolvedCurrent,
+                        queue = queueTracks.toList(),
+                        durationMs = resolvedCurrent.durationMs.takeIf { d -> d > 0L } ?: it.durationMs,
+                    )
+                }
+            }
+            // Background resolve next track (including upgrading any 30s previews or custom scheme IDs) for gapless preloading
+            val nextIdx = safeIndex + 1
+            if (nextIdx in queueTracks.indices && catalogEngine.isShortPreviewOrPlaceholder(queueTracks[nextIdx])) {
+                launch {
+                    val nextResolved = catalogEngine.resolvePlayableTrack(queueTracks[nextIdx], currentSettings.audioQuality)
+                    if (isPlayableMediaUri(nextResolved) && nextIdx in queueTracks.indices) {
+                        queueTracks[nextIdx] = nextResolved
+                        controller?.replaceMediaItem(nextIdx, nextResolved.toMediaItem())
+                        _uiState.update { it.copy(queue = queueTracks.toList()) }
+                    }
+                }
+            }
+
+            executeWithController { mc ->
+                mc.shuffleModeEnabled = shuffle
+                mc.setMediaItems(queueTracks.map { it.toMediaItem() }, safeIndex, 0L)
+                mc.prepare()
+                if (currentSettings.fadeOnPlayPause) {
+                    mc.volume = 0f
+                } else {
+                    mc.volume = userTargetVolume
+                }
+                mc.playWhenReady = true
+                mc.play()
+                if (currentSettings.fadeOnPlayPause) {
+                    fadeVolume(mc, 0f, userTargetVolume, 350L)
+                }
+                persistQueueSnapshot(mc)
+            }
+            refreshRecommendations(resolvedCurrent)
         }
-        refreshRecommendations(current)
     }
 
     fun togglePlayPause() {
@@ -319,14 +359,21 @@ class RevenPlayerController(
     }
 
     private fun addTrackToQueueAndPlay(track: Track) {
-        scope.launch { repository.ensureTrackSaved(track) }
-        executeWithController { mc ->
-            queueTracks.add(track)
-            mc.addMediaItem(track.toMediaItem())
-            mc.seekTo(queueTracks.lastIndex, 0L)
-            mc.prepare()
-            mc.play()
-            syncFromPlayer(mc)
+        scope.launch {
+            repository.ensureTrackSaved(track)
+            var resolved = catalogEngine.resolvePlayableTrack(track, currentSettings.audioQuality)
+            if (!isPlayableMediaUri(resolved)) {
+                resolved = catalogEngine.resolvePlayableTrack(track, currentSettings.audioQuality, forceReSearch = true)
+            }
+            if (!isPlayableMediaUri(resolved)) return@launch
+            executeWithController { mc ->
+                queueTracks.add(resolved)
+                mc.addMediaItem(resolved.toMediaItem())
+                mc.seekTo(queueTracks.lastIndex, 0L)
+                mc.prepare()
+                mc.play()
+                syncFromPlayer(mc)
+            }
         }
     }
 
@@ -385,15 +432,78 @@ class RevenPlayerController(
 
     fun jumpToQueueIndex(index: Int) {
         if (index !in queueTracks.indices) return
-        executeWithController { mc ->
-            mc.seekTo(index, 0L)
-            mc.prepare()
-            mc.play()
+        val target = queueTracks[index]
+        if (catalogEngine.isShortPreviewOrPlaceholder(target)) {
+            scope.launch {
+                val resolved = catalogEngine.resolvePlayableTrack(target, currentSettings.audioQuality)
+                if (isPlayableMediaUri(resolved) && index in queueTracks.indices) {
+                    queueTracks[index] = resolved
+                    _uiState.update { it.copy(currentTrack = resolved, queue = queueTracks.toList()) }
+                    executeWithController { mc ->
+                        mc.replaceMediaItem(index, resolved.toMediaItem())
+                        mc.seekTo(index, 0L)
+                        mc.prepare()
+                        mc.play()
+                    }
+                }
+            }
+        } else {
+            executeWithController { mc ->
+                mc.seekTo(index, 0L)
+                mc.prepare()
+                mc.play()
+            }
         }
     }
 
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        val totalMs = minutes * 60_000L
+        _uiState.update { it.copy(sleepTimerRemainingMs = totalMs, sleepTimerEndOfTrack = false) }
+        sleepTimerJob = scope.launch {
+            var remaining = totalMs
+            while (remaining > 0L) {
+                delay(1_000L)
+                remaining -= 1_000L
+                _uiState.update { it.copy(sleepTimerRemainingMs = remaining.coerceAtLeast(0L)) }
+            }
+            pauseForSleepTimer()
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        sleepTimerJob?.cancel()
+        _uiState.update { it.copy(sleepTimerRemainingMs = null, sleepTimerEndOfTrack = true) }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _uiState.update { it.copy(sleepTimerRemainingMs = null, sleepTimerEndOfTrack = false) }
+    }
+
+    private fun pauseForSleepTimer() {
+        cancelSleepTimer()
+        executeWithController { mc ->
+            if (mc.isPlaying) {
+                fadeVolume(mc, mc.volume, 0f, 800L) {
+                    mc.pause()
+                    mc.volume = userTargetVolume
+                }
+            }
+        }
+    }
+
+    fun toggleKeepScreenOn() {
+        _uiState.update { it.copy(keepScreenOn = !it.keepScreenOn) }
     }
 
     fun updateEqualizerBand(bandIndex: Int, levelMb: Int) {
@@ -452,16 +562,26 @@ class RevenPlayerController(
                     retryAttempts = 0
                     initAudioEffectsIfNeeded(mc)
                 }
-                if (playbackState == Player.STATE_ENDED && currentSettings.autoplayEnabled) {
-                    val nextRec = _uiState.value.recommendedNext.firstOrNull()
-                    if (nextRec != null && !mc.hasNextMediaItem()) {
-                        addTrackToQueueAndPlay(nextRec)
+                if (playbackState == Player.STATE_ENDED) {
+                    if (_uiState.value.sleepTimerEndOfTrack) {
+                        cancelSleepTimer()
+                        mc.pause()
+                    } else if (currentSettings.autoplayEnabled) {
+                        val nextRec = _uiState.value.recommendedNext.firstOrNull()
+                        if (nextRec != null && !mc.hasNextMediaItem()) {
+                            addTrackToQueueAndPlay(nextRec)
+                        }
                     }
                 }
                 syncFromPlayer(mc)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (_uiState.value.sleepTimerEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    cancelSleepTimer()
+                    mc.pause()
+                    return
+                }
                 crossfadeInProgress = false
                 retryAttempts = 0
                 trackedTrackId = mediaItem?.mediaId
@@ -469,7 +589,20 @@ class RevenPlayerController(
                 alreadyRecordedForTrack = false
                 syncFromPlayer(mc)
                 persistQueueSnapshot(mc)
+                val idx = mc.currentMediaItemIndex
                 val current = _uiState.value.currentTrack
+                if (current != null && catalogEngine.isShortPreviewOrPlaceholder(current) && idx in queueTracks.indices) {
+                    scope.launch {
+                        val resolved = catalogEngine.resolvePlayableTrack(current, currentSettings.audioQuality)
+                        if (isPlayableMediaUri(resolved) && idx in queueTracks.indices) {
+                            queueTracks[idx] = resolved
+                            _uiState.update { it.copy(currentTrack = resolved, queue = queueTracks.toList()) }
+                            mc.replaceMediaItem(idx, resolved.toMediaItem())
+                            mc.prepare()
+                            mc.play()
+                        }
+                    }
+                }
                 if (current != null) {
                     refreshRecommendations(current)
                 }
@@ -480,12 +613,27 @@ class RevenPlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (retryAttempts < 2) {
+                val idx = mc.currentMediaItemIndex
+                val current = queueTracks.getOrNull(idx) ?: _uiState.value.currentTrack
+                if (retryAttempts < 2 && current != null) {
                     retryAttempts++
                     scope.launch {
-                        delay(700L * retryAttempts)
-                        mc.prepare()
-                        mc.play()
+                        val reResolved = catalogEngine.resolvePlayableTrack(
+                            track = current,
+                            quality = currentSettings.audioQuality,
+                            forceReSearch = true,
+                        )
+                        if (isPlayableMediaUri(reResolved) && idx in queueTracks.indices) {
+                            queueTracks[idx] = reResolved
+                            _uiState.update { it.copy(currentTrack = reResolved, queue = queueTracks.toList()) }
+                            mc.replaceMediaItem(idx, reResolved.toMediaItem())
+                            mc.prepare()
+                            mc.play()
+                        } else {
+                            delay(500L)
+                            mc.prepare()
+                            mc.play()
+                        }
                     }
                 } else {
                     _uiState.update {
@@ -721,6 +869,15 @@ class RevenPlayerController(
             .setUri(uri)
             .setMediaMetadata(metadata)
             .build()
+    }
+
+    private fun isPlayableMediaUri(track: Track): Boolean {
+        if (!track.localFilePath.isNullOrBlank()) return true
+        val uri = track.streamUrl
+        return uri.startsWith("http://") ||
+            uri.startsWith("https://") ||
+            uri.startsWith("content://") ||
+            uri.startsWith("file://")
     }
 
     private fun Int.toRepeatState(): RepeatModeState = when (this) {
