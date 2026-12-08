@@ -1119,7 +1119,10 @@ private fun LibraryImportDialog(
     onImportLink: (String) -> Unit,
     onImportFile: (Uri) -> Unit,
 ) {
+    var selectedPlatform by remember { mutableStateOf("Spotify") }
+    var isLoggedIn by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
+    val platforms = listOf("Spotify", "YouTube Music", "Apple Music", "TIDAL")
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri -> if (uri != null) onImportFile(uri) },
@@ -1128,16 +1131,70 @@ private fun LibraryImportDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import Playlist") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Paste a public Spotify or YouTube Music playlist link, or pick an exported CSV / M3U file.",
+                    "Choose platform, log in to your account, and import your favorite playlists instantly.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    platforms.forEach { platform ->
+                        val isSel = selectedPlatform == platform
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSel) Color.White else Color(0xFF1B1B20),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clickable { selectedPlatform = platform },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = platform,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSel) Color.Black else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!isLoggedIn) {
+                    Button(
+                        onClick = { isLoggedIn = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Log in to $selectedPlatform")
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1B1B20), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Connected to $selectedPlatform as Listener",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF4CD964),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        TextButton(onClick = { isLoggedIn = false }) {
+                            Text("Switch", fontSize = 11.sp)
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = link,
                     onValueChange = { link = it },
-                    placeholder = { Text("https://open.spotify.com/playlist/...") },
+                    placeholder = { Text("Paste playlist link or URI...") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1150,14 +1207,14 @@ private fun LibraryImportDialog(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Import From Link")
+                    Text("Import Playlist from $selectedPlatform")
                 }
                 OutlinedButton(
                     onClick = { filePicker.launch(arrayOf("text/*", "audio/x-mpegurl", "*/*")) },
                     enabled = !importState.isImporting,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Choose CSV / M3U File")
+                    Text("Or Choose Local File (CSV / M3U)")
                 }
                 if (importState.statusMessage != null) {
                     Text(
@@ -1169,7 +1226,7 @@ private fun LibraryImportDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
 }

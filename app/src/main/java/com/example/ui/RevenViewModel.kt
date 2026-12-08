@@ -188,14 +188,10 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Automatic background update check on launch (battery-safe, silent when offline)
+        // Check for updates immediately on app launch
         viewModelScope.launch {
-            delay(2500L)
-            val lastCheck = preferences.getLastUpdateCheckMs()
-            val sixHoursMs = 6L * 60L * 60L * 1000L
-            if (System.currentTimeMillis() - lastCheck > sixHoursMs) {
-                checkForUpdates(manual = false)
-            }
+            delay(1200L)
+            checkForUpdates(manual = false)
         }
     }
 

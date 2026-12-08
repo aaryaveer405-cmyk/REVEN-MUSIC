@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -189,6 +191,13 @@ fun HubScreen(
                 color = Color(0xFF101014),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, dragAmount ->
+                            if (dragAmount > 8f) {
+                                onOpenWrappedMonthly()
+                            }
+                        }
+                    }
                     .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(26.dp)),
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {

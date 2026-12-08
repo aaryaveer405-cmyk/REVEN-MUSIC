@@ -107,14 +107,19 @@ fun SplashScreen(
         label = "splash_alpha",
     )
     val scale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.84f,
+        targetValue = if (visible) 1f else 0.82f,
         animationSpec = tween(if (reducedMotion) 180 else 620, easing = FastOutSlowInEasing),
         label = "splash_scale",
+    )
+    val offsetY by animateFloatAsState(
+        targetValue = if (visible) 0f else 48f,
+        animationSpec = tween(if (reducedMotion) 180 else 650, easing = FastOutSlowInEasing),
+        label = "splash_offset",
     )
 
     LaunchedEffect(onboardingCompleted) {
         visible = true
-        delay(if (reducedMotion) 550L else 1050L)
+        delay(if (reducedMotion) 550L else 1150L)
         if (onboardingCompleted) onNavigateToHome() else onNavigateToWelcome()
     }
 
@@ -128,6 +133,7 @@ fun SplashScreen(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
+                .offset(y = offsetY.dp)
                 .alpha(alpha)
                 .scale(scale),
         ) {
