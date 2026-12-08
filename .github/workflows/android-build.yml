@@ -66,12 +66,15 @@ jobs:
           ./gradlew :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk "dist/REVEN-${VERSION_NAME}-release.apk"
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v8.70.00
+          name: "REVEN v8.70.00 (Latest Build)"
           generate_release_notes: true
           files: |
             dist/*.apk
+          draft: false
+          prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
