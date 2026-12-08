@@ -8,6 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,11 +34,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
@@ -799,44 +805,73 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                 shape = RoundedCornerShape(36.dp),
                                             ),
                                     ) {
-                                        Row(
+                                        val activeIndex = tabs.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }.coerceAtLeast(0)
+                                        val animatedPillIndex by animateFloatAsState(
+                                            targetValue = activeIndex.toFloat(),
+                                            animationSpec = spring(
+                                                dampingRatio = 0.82f,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                            label = "bottom_nav_pill_slide",
+                                        )
+
+                                        BoxWithConstraints(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(horizontal = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically,
+                                            contentAlignment = Alignment.CenterStart,
                                         ) {
-                                            tabs.forEach { tab ->
-                                                val selected = currentDest?.hasRoute(tab.route::class) == true
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(48.dp)
-                                                        .padding(horizontal = 4.dp)
-                                                        .clip(RoundedCornerShape(28.dp))
-                                                        .background(
-                                                            if (selected) Color.White.copy(alpha = 0.14f)
-                                                            else Color.Transparent
-                                                        )
-                                                        .clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                        ) {
-                                                            navController.navigate(tab.route) {
-                                                                popUpTo<RevenRoute.Home> { saveState = true }
-                                                                launchSingleTop = true
-                                                                restoreState = true
-                                                            }
-                                                        }
-                                                        .testTag(tab.tag),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                        contentDescription = tab.label,
-                                                        tint = if (selected) Color.White else Color(0xFF8E8E93),
-                                                        modifier = Modifier.size(25.dp),
+                                            val tabWidth = maxWidth / tabs.size
+                                            val pillPadding = 4.dp
+                                            // Sliding white capsule pill
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = (tabWidth * animatedPillIndex) + pillPadding)
+                                                    .width(tabWidth - (pillPadding * 2))
+                                                    .height(48.dp)
+                                                    .clip(RoundedCornerShape(26.dp))
+                                                    .background(Color.White.copy(alpha = 0.16f)),
+                                            )
+
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                tabs.forEachIndexed { index, tab ->
+                                                    val selected = activeIndex == index
+                                                    val scale by animateFloatAsState(
+                                                        targetValue = if (selected) 1.08f else 0.94f,
+                                                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 400f),
+                                                        label = "tab_icon_scale",
                                                     )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                            .clip(RoundedCornerShape(26.dp))
+                                                            .clickable(
+                                                                interactionSource = remember { MutableInteractionSource() },
+                                                                indication = null,
+                                                            ) {
+                                                                navController.navigate(tab.route) {
+                                                                    popUpTo<RevenRoute.Home> { saveState = true }
+                                                                    launchSingleTop = true
+                                                                    restoreState = true
+                                                                }
+                                                            }
+                                                            .testTag(tab.tag),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                            contentDescription = tab.label,
+                                                            tint = if (selected) Color.White else Color(0xFF8E8E93),
+                                                            modifier = Modifier
+                                                                .size(25.dp)
+                                                                .scale(scale),
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

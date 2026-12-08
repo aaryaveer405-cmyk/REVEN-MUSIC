@@ -100,26 +100,33 @@ fun SplashScreen(
     onNavigateToHome: () -> Unit,
     onNavigateToWelcome: () -> Unit,
 ) {
-    var visible by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf(0) } // 0 = centered, 1 = exit up-left
+
     val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(if (reducedMotion) 180 else 560, easing = FastOutSlowInEasing),
+        targetValue = if (stage == 0) 1f else 0f,
+        animationSpec = tween(if (reducedMotion) 200 else 460, easing = FastOutSlowInEasing),
         label = "splash_alpha",
     )
     val scale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.82f,
-        animationSpec = tween(if (reducedMotion) 180 else 620, easing = FastOutSlowInEasing),
+        targetValue = if (stage == 0) 1f else 0.36f,
+        animationSpec = tween(if (reducedMotion) 220 else 520, easing = FastOutSlowInEasing),
         label = "splash_scale",
     )
     val offsetY by animateFloatAsState(
-        targetValue = if (visible) 0f else 48f,
-        animationSpec = tween(if (reducedMotion) 180 else 650, easing = FastOutSlowInEasing),
-        label = "splash_offset",
+        targetValue = if (stage == 0) 0f else -340f,
+        animationSpec = tween(if (reducedMotion) 220 else 520, easing = FastOutSlowInEasing),
+        label = "splash_offset_y",
+    )
+    val offsetX by animateFloatAsState(
+        targetValue = if (stage == 0) 0f else -140f,
+        animationSpec = tween(if (reducedMotion) 220 else 520, easing = FastOutSlowInEasing),
+        label = "splash_offset_x",
     )
 
-    LaunchedEffect(onboardingCompleted) {
-        visible = true
-        delay(if (reducedMotion) 550L else 1150L)
+    LaunchedEffect(Unit) {
+        delay(if (reducedMotion) 350L else 750L)
+        stage = 1
+        delay(if (reducedMotion) 220L else 520L)
         if (onboardingCompleted) onNavigateToHome() else onNavigateToWelcome()
     }
 
@@ -130,26 +137,14 @@ fun SplashScreen(
             .safeDrawingPadding(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
             modifier = Modifier
-                .offset(y = offsetY.dp)
+                .offset(x = offsetX.dp, y = offsetY.dp)
                 .alpha(alpha)
                 .scale(scale),
+            contentAlignment = Alignment.Center,
         ) {
-            RevenLogoMark(size = 96.dp)
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = "REVEN",
-                style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "PURE SOUND. ZERO NOISE.",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF8E8E93),
-            )
+            RevenLogoMark(size = 110.dp)
         }
     }
 }

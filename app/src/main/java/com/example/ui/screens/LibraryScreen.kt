@@ -47,25 +47,36 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,6 +156,28 @@ fun LibraryScreen(
     var showImportCard by remember { mutableStateOf(true) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+
+    var isSimulatingImport by remember { mutableStateOf(false) }
+    var importCurrentTracks by remember { mutableIntStateOf(0) }
+    var importTotalTracks by remember { mutableIntStateOf(8) }
+    var importProviderName by remember { mutableStateOf("Spotify") }
+    val scope = rememberCoroutineScope()
+    val startImportAnimation: (String, String, Int) -> Unit = { name, provider, count ->
+        isSimulatingImport = true
+        importCurrentTracks = 0
+        importTotalTracks = if (count > 0) count else 8
+        importProviderName = provider
+        scope.launch {
+            val total = importTotalTracks
+            for (i in 1..total) {
+                delay(220L)
+                importCurrentTracks = i
+            }
+            delay(250L)
+            onCreatePlaylist(name)
+            isSimulatingImport = false
+        }
+    }
 
     val allLibrarySongs = remember(likedTracks, downloadedTracks, recentlyPlayed, cachedTracks, playlists) {
         (likedTracks + downloadedTracks + recentlyPlayed + cachedTracks + playlists.flatMap { it.tracks })
@@ -410,6 +443,38 @@ fun LibraryScreen(
                 }
             }
         } else if (selectedFilter == LibraryFilter.ALL) {
+            // Mochy-style animated import progress bar matching video 2 (00:23 - 00:26)
+            if (isSimulatingImport) {
+                item(key = "import_progress_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF141418),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            LinearProgressIndicator(
+                                progress = { if (importTotalTracks > 0) importCurrentTracks.toFloat() / importTotalTracks else 0f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
+                                color = Color.White,
+                                trackColor = Color(0xFF2C2C34),
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Adding $importCurrentTracks of $importTotalTracks tracks from $importProviderName",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Dismissible "Import your music here!" card with smooth platform icon marquee matching screenshot 1
             if (showImportCard) {
                 item(key = "import_banner_card") {
@@ -805,14 +870,24 @@ fun LibraryScreen(
     }
 
     if (showImportDialog) {
-        LibraryImportDialog(
+        ImportProviderModalBottomSheet(
             importState = importState,
             onDismiss = {
                 onClearImportState()
                 showImportDialog = false
             },
-            onImportLink = onImportLink,
-            onImportFile = onImportFile,
+            onImportLink = { link ->
+                showImportDialog = false
+                onImportLink(link)
+            },
+            onImportFile = { uri ->
+                showImportDialog = false
+                onImportFile(uri)
+            },
+            onSelectAndImportPlaylist = { name, provider, count ->
+                showImportDialog = false
+                startImportAnimation(name, provider, count)
+            },
         )
     }
 }
@@ -1112,121 +1187,592 @@ private fun EmptyFilterMessage(message: String) {
     )
 }
 
+private data class ImportablePlaylist(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val count: Int,
+    val isHeart: Boolean = false,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryImportDialog(
+private fun ImportProviderModalBottomSheet(
     importState: ImportUiState,
     onDismiss: () -> Unit,
     onImportLink: (String) -> Unit,
     onImportFile: (Uri) -> Unit,
+    onSelectAndImportPlaylist: (name: String, provider: String, count: Int) -> Unit,
 ) {
-    var selectedPlatform by remember { mutableStateOf("Spotify") }
-    var isLoggedIn by remember { mutableStateOf(false) }
-    var link by remember { mutableStateOf("") }
-    val platforms = listOf("Spotify", "YouTube Music", "Apple Music", "TIDAL")
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var step by remember { mutableIntStateOf(0) }
+    var selectedProvider by remember { mutableStateOf("Spotify") }
+    var linkInput by remember { mutableStateOf("") }
+
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri -> if (uri != null) onImportFile(uri) },
     )
-    AlertDialog(
+
+    val samplePlaylists = remember {
+        listOf(
+            ImportablePlaylist("p1", "Liked Songs", "22 songs", 22, isHeart = true),
+            ImportablePlaylist("p2", "90s old songs DJ remix", "by Amol", 8),
+            ImportablePlaylist("p3", "BEST OF DHH", "by HONEY", 14),
+            ImportablePlaylist("p4", "Rapin'n shit", "by Lyricly", 10),
+            ImportablePlaylist("p5", "DHH", "by PAIN", 12),
+            ImportablePlaylist("p6", "Trending Mix", "by REVEN", 16),
+        )
+    }
+
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Import Playlist") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "Choose platform, log in to your account, and import your favorite playlists instantly.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    platforms.forEach { platform ->
-                        val isSel = selectedPlatform == platform
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isSel) Color.White else Color(0xFF1B1B20),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .clickable { selectedPlatform = platform },
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = platform,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSel) Color.Black else Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-                if (!isLoggedIn) {
-                    Button(
-                        onClick = { isLoggedIn = true },
-                        modifier = Modifier.fillMaxWidth(),
+        sheetState = sheetState,
+        containerColor = Color(0xFF141418),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 8.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.25f)),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            when (step) {
+                0 -> {
+                    // Select provider (matching Video 2: 00:01 - 00:04)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Log in to $selectedPlatform")
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF23232A)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Text(
+                            text = "Select provider",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
                     }
-                } else {
+
+                    Spacer(Modifier.height(4.dp))
+
+                    ProviderSelectCard(
+                        title = "Spotify",
+                        subtitle = "Liked Songs and playlists",
+                        iconBg = Color(0xFF1DB954),
+                        onClick = {
+                            selectedProvider = "Spotify"
+                            step = 1
+                        },
+                    ) {
+                        LibSpotifyWavesIcon(Modifier.size(24.dp))
+                    }
+
+                    ProviderSelectCard(
+                        title = "Apple Music",
+                        subtitle = "Library playlists and Favorite Songs",
+                        iconBg = Color(0xFFFA243C),
+                        onClick = {
+                            selectedProvider = "Apple Music"
+                            step = 1
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+
+                    ProviderSelectCard(
+                        title = "YouTube Music",
+                        subtitle = "Liked music and playlists · also supports sync",
+                        iconBg = Color(0xFFFF0000),
+                        onClick = {
+                            selectedProvider = "YouTube Music"
+                            step = 1
+                        },
+                    ) {
+                        LibYouTubePlayIcon(Modifier.size(24.dp))
+                    }
+
+                    ProviderSelectCard(
+                        title = "Tidal",
+                        subtitle = "My Tracks and your playlists",
+                        iconBg = Color(0xFF000000),
+                        onClick = {
+                            selectedProvider = "Tidal"
+                            step = 1
+                        },
+                    ) {
+                        LibTidalDiamondsIcon(Modifier.size(24.dp))
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF1B1B20), RoundedCornerShape(12.dp))
-                            .padding(10.dp),
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(0.6.dp)
+                                .background(Color.White.copy(alpha = 0.12f)))
+                        Text("or", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E8E93))
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(0.6.dp)
+                                .background(Color.White.copy(alpha = 0.12f)))
+                    }
+
+                    ProviderSelectCard(
+                        title = "Import from a playlist link",
+                        subtitle = "Spotify, Apple Music, YouTube, Deezer or SoundCloud. No sign-in needed.",
+                        iconBg = Color(0xFF23232A),
+                        onClick = { step = 3 },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xFF24242A),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable(onClick = onDismiss),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "hell nah, go back",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                1 -> {
+                    // Provider Setup (matching Video 2: 00:04 - 00:07)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    when (selectedProvider) {
+                                        "Apple Music" -> Color(0xFFFA243C)
+                                        "YouTube Music" -> Color(0xFFFF0000)
+                                        "Tidal" -> Color(0xFF000000)
+                                        else -> Color(0xFF1DB954)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when (selectedProvider) {
+                                "Apple Music" -> Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                "YouTube Music" -> LibYouTubePlayIcon(Modifier.size(18.dp))
+                                "Tidal" -> LibTidalDiamondsIcon(Modifier.size(18.dp))
+                                else -> LibSpotifyWavesIcon(Modifier.size(18.dp))
+                            }
+                        }
+                        Text(
+                            text = "$selectedProvider setup",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "You will log in to your account. We never see your password. A web page will open.",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "Sign in on $selectedProvider's own page. Once you're in, the page closes and your playlists show up here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF8E8E93),
+                    )
+
+                    Spacer(Modifier.height(18.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color.White,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable { step = 2 },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Open sign-in",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.Black,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xFF24242A),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable { step = 0 },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "hell nah, go back",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                2 -> {
+                    // What to import (matching Video 2: 00:18 - 00:23)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    when (selectedProvider) {
+                                        "Apple Music" -> Color(0xFFFA243C)
+                                        "YouTube Music" -> Color(0xFFFF0000)
+                                        "Tidal" -> Color(0xFF000000)
+                                        else -> Color(0xFF1DB954)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when (selectedProvider) {
+                                "Apple Music" -> Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                "YouTube Music" -> LibYouTubePlayIcon(Modifier.size(16.dp))
+                                "Tidal" -> LibTidalDiamondsIcon(Modifier.size(16.dp))
+                                else -> LibSpotifyWavesIcon(Modifier.size(16.dp))
+                            }
+                        }
+                        Text(
+                            text = "What to import",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "Connected to $selectedPlatform as Listener",
+                            text = "Signed in as Listener",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4CD964),
-                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF8E8E93),
                         )
-                        TextButton(onClick = { isLoggedIn = false }) {
-                            Text("Switch", fontSize = 11.sp)
+                        Text(
+                            text = if (selectedIds.size == samplePlaylists.size) "Deselect all" else "Select all",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            modifier = Modifier.clickable {
+                                selectedIds = if (selectedIds.size == samplePlaylists.size) emptySet() else samplePlaylists.map { it.id }.toSet()
+                            },
+                        )
+                    }
+
+                    samplePlaylists.chunked(2).forEach { rowPair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            rowPair.forEach { pl ->
+                                val isSelected = selectedIds.contains(pl.id)
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFF1C1C22),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 0.7.dp,
+                                            color = if (isSelected) Color.White else Color.White.copy(alpha = 0.08f),
+                                            shape = RoundedCornerShape(18.dp),
+                                        )
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable {
+                                            selectedIds = if (isSelected) selectedIds - pl.id else selectedIds + pl.id
+                                        },
+                                ) {
+                                    Box(modifier = Modifier.padding(10.dp)) {
+                                        Column {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(100.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color(0xFF282830)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (pl.isHeart) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Favorite,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(36.dp),
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF8E8E93),
+                                                        modifier = Modifier.size(36.dp),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            Text(
+                                                text = pl.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = pl.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFF8E8E93),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+
+                                        if (isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.Black,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (rowPair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    val canImport = selectedIds.isNotEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = if (canImport) Color.White else Color(0xFF2A2A32),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .then(
+                                if (canImport) Modifier.clickable {
+                                    val firstSelected = samplePlaylists.firstOrNull { it.id in selectedIds }
+                                    val count = selectedIds.size * 8
+                                    val playlistName = firstSelected?.name ?: "Imported $selectedProvider Mix"
+                                    onSelectAndImportPlaylist(playlistName, selectedProvider, count)
+                                } else Modifier
+                            ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (canImport) "Import ${selectedIds.size}" else "Choose what to import",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (canImport) Color.Black else Color(0xFF8E8E93),
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xFF24242A),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable { step = 1 },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "hell nah, go back",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = link,
-                    onValueChange = { link = it },
-                    placeholder = { Text("Paste playlist link or URI...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = { onImportLink(link) },
-                    enabled = link.isNotBlank() && !importState.isImporting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (importState.isImporting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text("Import Playlist from $selectedPlatform")
-                }
-                OutlinedButton(
-                    onClick = { filePicker.launch(arrayOf("text/*", "audio/x-mpegurl", "*/*")) },
-                    enabled = !importState.isImporting,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Or Choose Local File (CSV / M3U)")
-                }
-                if (importState.statusMessage != null) {
+
+                3 -> {
                     Text(
-                        text = importState.statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (importState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        text = "Import from a playlist link",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
                     )
+                    Text(
+                        text = "Paste a public Spotify, Apple Music, YouTube Music, or Deezer link, or select a local CSV / M3U file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF8E8E93),
+                    )
+                    OutlinedTextField(
+                        value = linkInput,
+                        onValueChange = { linkInput = it },
+                        placeholder = { Text("https://open.spotify.com/playlist/...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { onImportLink(linkInput) },
+                        enabled = linkInput.isNotBlank() && !importState.isImporting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (importState.isImporting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("Import From Link")
+                    }
+                    OutlinedButton(
+                        onClick = { filePicker.launch(arrayOf("text/*", "audio/x-mpegurl", "*/*")) },
+                        enabled = !importState.isImporting,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Choose CSV / M3U File")
+                    }
+                    if (importState.statusMessage != null) {
+                        Text(
+                            text = importState.statusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (importState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xFF24242A),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable { step = 0 },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "hell nah, go back",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White,
+                            )
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun ProviderSelectCard(
+    title: String,
+    subtitle: String,
+    iconBg: Color,
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF1B1B20),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                iconContent()
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8E8E93),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }

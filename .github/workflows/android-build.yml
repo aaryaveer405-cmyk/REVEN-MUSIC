@@ -47,6 +47,7 @@ jobs:
           VERSION_NAME=$(grep 'versionName' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/REVEN-${VERSION_NAME}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/REVEN.apk"
           echo "APK_PATH=dist/REVEN-${VERSION_NAME}-debug.apk" >> $GITHUB_ENV
           echo "VERSION_NAME=${VERSION_NAME}" >> $GITHUB_ENV
 

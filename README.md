@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aaryaveergargote/REVEN/releases/latest">
-    <img src="https://img.shields.io/badge/Download%20Latest%20APK-REVEN%20v8.70.00-white?style=for-the-badge&logo=android&logoColor=black&labelColor=111115" alt="Download Latest APK" />
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/download/v8.70.00/REVEN-8.70.00-debug.apk">
+    <img src="https://img.shields.io/badge/Direct%20Download%20APK-REVEN%20v8.70.00-white?style=for-the-badge&logo=android&logoColor=black&labelColor=111115" alt="Download Latest APK" />
   </a>
 </p>
 
@@ -45,17 +45,20 @@
 > Add your device screenshots to `docs/screenshots/` and reference them here:
 > - `Home Discovery` · `Now Playing & Synced Lyrics` · `Search & Library` · `REVEN Hub & Wrapped`
 
-## Installation & APK Download
+## Installation & Direct APK Download
 
-1. Open the [**Releases**](https://github.com/aaryaveergargote/REVEN/releases) page or the latest **Actions** workflow run in this repository.
-2. Download the `REVEN-8.70.00-debug.apk` (or signed release APK).
-3. Tap the APK on your Android device and confirm installation when prompted by Android.
+- 🚀 **[Direct Download REVEN v8.70.00 APK](https://github.com/aaryaveer405-cmyk/Reven/releases/download/v8.70.00/REVEN-8.70.00-debug.apk)** (Instant direct `.apk` file download)
+- 📦 **[View Release Page on GitHub](https://github.com/aaryaveer405-cmyk/Reven/releases/tag/v8.70.00)**
+
+1. Tap the direct download link above on your Android phone.
+2. Confirm the APK download when prompted by your browser.
+3. Tap **Install** when prompted by Android!
 
 ## Building from Source
 
 ```bash
-git clone https://github.com/aaryaveergargote/REVEN.git
-cd REVEN
+git clone https://github.com/aaryaveer405-cmyk/Reven.git
+cd Reven
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 ```
@@ -65,23 +68,12 @@ The generated APK will be located at:
 
 ## Publishing to GitHub & Triggering Automatic APK Builds
 
-1. Create a new empty repository on GitHub (e.g., `REVEN`).
-2. Update `RevenConfig.kt` (`GITHUB_OWNER` and `GITHUB_REPO`) if your GitHub username or repository name differs.
-3. Push the project:
+1. Push your changes to GitHub:
    ```bash
-   git init
-   git add .
-   git commit -m "Initial REVEN 8.70.00 release"
-   git branch -M main
-   git remote add origin https://github.com/aaryaveergargote/REVEN.git
-   git push -u origin main
+   git push origin main
    ```
-4. Open the **Actions** tab on GitHub to watch `REVEN Android CI & Release` build and upload the APK artifact automatically.
-5. To publish a GitHub Release that the in-app updater detects:
-   ```bash
-   git tag v8.70.01
-   git push origin v8.70.01
-   ```
+2. GitHub Actions will automatically build the APK and update the release at:
+   `https://github.com/aaryaveer405-cmyk/Reven/releases/tag/v8.70.00`
 
 ## Tech Stack
 

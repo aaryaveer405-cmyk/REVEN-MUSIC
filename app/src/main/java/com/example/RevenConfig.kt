@@ -6,8 +6,8 @@ object RevenConfig {
     const val VERSION_CODE = 87000
 
     // Central GitHub Releases configuration
-    const val GITHUB_OWNER = "aaryaveergargote"
-    const val GITHUB_REPO = "REVEN"
+    const val GITHUB_OWNER = "aaryaveer405-cmyk"
+    const val GITHUB_REPO = "Reven"
     const val GITHUB_RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
     const val GITHUB_LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
