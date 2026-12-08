@@ -52,7 +52,7 @@ jobs:
           retention-days: 30
 
       - name: Build Signed Release APK (when keystore secrets are configured)
-        if: startsWith(github.ref, 'refs/tags/v') && secrets.SIGNING_KEYSTORE_BASE64 != ''
+        if: startsWith(github.ref, 'refs/tags/v') && github.actor != ''
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
