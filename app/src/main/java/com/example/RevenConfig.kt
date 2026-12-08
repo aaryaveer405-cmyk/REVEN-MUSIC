@@ -1,0 +1,29 @@
+package com.example
+
+object RevenConfig {
+    const val APP_NAME = "REVEN"
+    const val VERSION_NAME = "8.70.00"
+    const val VERSION_CODE = 87000
+
+    // Central GitHub Releases configuration
+    const val GITHUB_OWNER = "aaryaveergargote"
+    const val GITHUB_REPO = "REVEN"
+    const val GITHUB_RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases"
+    const val GITHUB_LATEST_RELEASE_API_URL =
+        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+
+    // Developer & Support metadata
+    const val DEVELOPER_NAME = "Aaryaveer"
+    const val DEVELOPER_INSTAGRAM_HANDLE = "@aaryaveer_gargote"
+    const val DEVELOPER_INSTAGRAM_URL = "https://www.instagram.com/aaryaveer_gargote/"
+    const val SUPPORT_UPI_ID = "aaryaveer1@fam"
+    const val SUPPORT_UPI_NAME = "Aaryaveer"
+
+    // Listening & Wrapped thresholds
+    const val WRAPPED_REQUIRED_UNIQUE_SONGS = 10
+    const val MEANINGFUL_PLAY_MIN_MS = 15_000L
+    const val MEANINGFUL_PLAY_MIN_RATIO = 0.25f
+
+    // Terms version
+    const val TERMS_VERSION = 1
+}

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">REVEN</string>
+    <string name="tagline">Pure sound. Zero noise.</string>
+    <string name="playback_channel_name">REVEN Playback</string>
+    <string name="playback_channel_desc">Controls for active music playback</string>
+    <string name="update_channel_name">REVEN Updates</string>
+    <string name="update_channel_desc">Notifications when a new REVEN release is available</string>
+    <string name="download_channel_name">REVEN Downloads</string>
+    <string name="download_channel_desc">Offline music download progress</string>
+</resources>
