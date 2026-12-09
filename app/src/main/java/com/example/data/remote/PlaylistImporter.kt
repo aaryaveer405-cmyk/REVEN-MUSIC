@@ -178,7 +178,10 @@ class PlaylistImporter(
         val (htmlTitle, extractedQueries) = extractPublicHtmlMetadata(url)
         val playlistTitle = oembedEndpoint?.let { fetchOembedTitle(it) } ?: htmlTitle
         val effectiveQueries = extractedQueries.ifEmpty {
-            if (!playlistTitle.isNullOrBlank()) listOf(playlistTitle) else emptyList()
+            if (!playlistTitle.isNullOrBlank()) {
+                // Search catalogEngine for playlist title to get relevant tracks if HTML metadata had no songs
+                runCatching { catalogEngine.searchAll(playlistTitle).tracks.map { "${it.title} ${it.artist}" } }.getOrDefault(emptyList())
+            } else emptyList()
         }
 
         if (effectiveQueries.isEmpty()) {
@@ -186,17 +189,13 @@ class PlaylistImporter(
             return@withContext PlaylistImportResult.Error(guidance)
         }
 
-        val subset = effectiveQueries.take(40)
+        val subset = effectiveQueries.take(200)
         val resolved = mutableListOf<Track>()
         val unresolved = mutableListOf<String>()
         subset.forEachIndexed { idx, q ->
             val tracks = catalogEngine.searchAll(q).tracks
             if (tracks.isNotEmpty()) {
-                if (extractedQueries.isEmpty()) {
-                    resolved.addAll(tracks.take(6))
-                } else {
-                    resolved.add(tracks.first())
-                }
+                resolved.add(tracks.first())
             } else {
                 unresolved.add(q)
             }
@@ -256,19 +255,40 @@ class PlaylistImporter(
             .findAll(html).map { it.groupValues[1].trim() }.toList()
         val ariaTrackTitles = Regex("""aria-label="track\s+([^"]+)"""", RegexOption.IGNORE_CASE)
             .findAll(html).map { it.groupValues[1].trim() }.toList()
-        val jsonLdTracks = Regex(""""@type"\s*:\s*"MusicRecording"[^}]*"name"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
+        
+        val jsonLdTracks = mutableListOf<String>()
+        val jsonLdRegex = Regex("""<script\s+type="application/ld\+json">([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
+        jsonLdRegex.findAll(html).forEach { match ->
+            val jsonText = match.groupValues[1]
+            runCatching {
+                val json = JSONObject(jsonText.trim())
+                val tracksArr = json.optJSONArray("track") ?: json.optJSONArray("itemListElement")
+                if (tracksArr != null) {
+                    for (i in 0 until tracksArr.length()) {
+                        val tr = tracksArr.optJSONObject(i) ?: continue
+                        val item = tr.optJSONObject("item") ?: tr
+                        val name = item.optString("name")
+                        val artist = item.optJSONObject("byArtist")?.optString("name")
+                            ?: item.optString("byArtist")
+                            ?: item.optString("creator")
+                        if (name.isNotBlank()) {
+                            jsonLdTracks.add(if (!artist.isNullOrBlank()) "$name $artist" else name)
+                        }
+                    }
+                }
+            }
+        }
+
+        val basicJsonLdTracks = Regex(""""@type"\s*:\s*"MusicRecording"[^}]*"name"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
             .findAll(html).map { it.groupValues[1].trim() }.toList()
-        val ogDesc = Regex("""<meta\s+(?:property|name)="og:description"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE)
-            .find(html)?.groupValues?.get(1)?.trim().orEmpty()
 
         val queries = mutableListOf<String>()
-        if (jsonLdTracks.isNotEmpty()) queries.addAll(jsonLdTracks.take(40))
-        if (metaSongTitles.isNotEmpty()) queries.addAll(metaSongTitles.take(25))
-        if (ariaTrackTitles.isNotEmpty()) queries.addAll(ariaTrackTitles.take(25))
-        if (ogDesc.contains("·")) {
-            ogDesc.split("·").map { it.trim() }.filter { it.length > 2 }.take(6).let { queries.addAll(it) }
-        }
-        return ogTitle to queries.distinct()
+        if (jsonLdTracks.isNotEmpty()) queries.addAll(jsonLdTracks)
+        if (basicJsonLdTracks.isNotEmpty()) queries.addAll(basicJsonLdTracks)
+        if (metaSongTitles.isNotEmpty()) queries.addAll(metaSongTitles)
+        if (ariaTrackTitles.isNotEmpty()) queries.addAll(ariaTrackTitles)
+
+        return ogTitle to queries.distinct().take(200)
     }
 
     internal data class ParsedEntry(

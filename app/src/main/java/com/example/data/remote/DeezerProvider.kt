@@ -209,8 +209,19 @@ class DeezerProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
 
     override suspend fun getPlaylistTracks(playlistId: String): List<Track> {
         val rawId = playlistId.removePrefix("deezer_pl_")
-        val json = getJson("https://api.deezer.com/playlist/$rawId/tracks?limit=35") ?: return emptyList()
-        return parseTracks(json.optJSONArray("data"))
+        val out = mutableListOf<Track>()
+        var nextUrl: String? = "https://api.deezer.com/playlist/$rawId/tracks?limit=100"
+        var pages = 0
+        while (!nextUrl.isNullOrBlank() && pages < 5) {
+            pages++
+            val json = getJson(nextUrl) ?: break
+            val data = json.optJSONArray("data")
+            if (data != null) {
+                out.addAll(parseTracks(data))
+            }
+            nextUrl = json.optString("next").takeIf { it.isNotBlank() && it != "null" }
+        }
+        return out.distinctBy { it.id }
     }
 
     suspend fun getSuggestions(query: String): List<String> {

@@ -480,8 +480,20 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
 
     override suspend fun getPlaylistTracks(playlistId: String): List<Track> {
         val rawId = playlistId.removePrefix("yt_pl_")
-        val json = getJsonPiped("/playlists/$rawId") ?: return emptyList()
-        return parsePipedItems(json.optJSONArray("relatedStreams"), filterMusic = false)
+        val out = mutableListOf<Track>()
+        var nextUrl: String? = "/playlists/$rawId"
+        var pages = 0
+        while (!nextUrl.isNullOrBlank() && pages < 5) {
+            pages++
+            val json = getJsonPiped(nextUrl) ?: break
+            val items = json.optJSONArray("relatedStreams")
+            if (items != null) {
+                out.addAll(parsePipedItems(items, filterMusic = false))
+            }
+            val nextpage = json.optString("nextpage").takeIf { it.isNotBlank() && it != "null" }
+            nextUrl = if (nextpage != null) "/playlists/$rawId?nextpage=$nextpage" else null
+        }
+        return out.distinctBy { it.id }
     }
 
     /**
