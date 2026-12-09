@@ -201,7 +201,7 @@ class RevenApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             runCatching { imageLoader.memoryCache?.clear() }
             clearArtworkAccentCache()
         }

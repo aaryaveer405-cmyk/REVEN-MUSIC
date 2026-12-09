@@ -320,7 +320,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 .windowInsetsPadding(WindowInsets.safeDrawing),
                         ) {
                             tabs.forEach { tab ->
-                                val selected = currentDest?.hasRoute(tab.route::class) == true
+                                val selected = currentDest.hasRoute(tab.route::class)
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = {
