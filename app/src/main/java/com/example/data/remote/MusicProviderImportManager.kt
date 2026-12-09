@@ -370,7 +370,17 @@ class MusicProviderImportManager(
                 }.awaitAll()
             }
             for ((meta, match) in batchResults) {
-                if (match != null) resolved.add(match)
+                if (match != null) {
+                    val correctTrack = match.copy(
+                        id = "${match.sourceProvider}_${meta.title.hashCode()}_${meta.artist.hashCode()}",
+                        title = meta.title,
+                        artist = meta.artist.ifBlank { match.artist },
+                        album = meta.album.ifBlank { match.album },
+                        durationMs = meta.durationMs.takeIf { it > 0L } ?: match.durationMs,
+                        artworkUrl = meta.artworkUrl.ifBlank { match.artworkUrl },
+                    )
+                    resolved.add(correctTrack)
+                }
                 else failed.add("${meta.title} — ${meta.artist}")
                 processed++
                 onProgress(processed, total)
