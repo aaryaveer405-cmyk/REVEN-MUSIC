@@ -354,7 +354,8 @@ class RevenOverhaulTests {
     }
 
     @Test
-    fun `update cache, dismissal snooze, offline fallback, and invalid apk verification behave reliably`() = runBlocking {
+    fun `update cache, dismissal snooze, offline fallback, and invalid apk verification behave reliably`() {
+        runBlocking {
         val prefs = UserPreferencesRepository(app)
         val cachedJson = """
             {
@@ -400,5 +401,6 @@ class RevenOverhaulTests {
         val verifyResult = service.verifyDownloadedApk(fakeApk)
         assertFalse(verifyResult.isValid)
         fakeApk.delete()
+      }
     }
 }
