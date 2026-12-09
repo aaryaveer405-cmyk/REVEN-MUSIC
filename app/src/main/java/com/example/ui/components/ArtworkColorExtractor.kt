@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,13 +17,16 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
-private val artworkAccentCache = ConcurrentHashMap<String, Color>()
+private val artworkAccentCache = LruCache<String, Color>(128)
+
+fun clearArtworkAccentCache() {
+    artworkAccentCache.evictAll()
+}
 
 /**
  * Lightweight, low-end-device-friendly dominant artwork accent extractor.
- * Reuses the app's singleton Coil ImageLoader and an in-memory accent cache
+ * Reuses the app's singleton Coil ImageLoader and an in-memory bounded LruCache
  * to avoid per-item ImageLoader allocations and frame drops on older devices.
  */
 @Composable
@@ -32,7 +36,7 @@ fun rememberArtworkAccentColor(
 ): Color {
     val context = LocalContext.current
     var accent by remember(artworkUrl) {
-        mutableStateOf(artworkUrl?.let { artworkAccentCache[it] } ?: fallbackColor)
+        mutableStateOf(artworkUrl?.let { artworkAccentCache.get(it) } ?: fallbackColor)
     }
 
     LaunchedEffect(artworkUrl) {
@@ -40,13 +44,13 @@ fun rememberArtworkAccentColor(
             accent = fallbackColor
             return@LaunchedEffect
         }
-        artworkAccentCache[artworkUrl]?.let {
+        artworkAccentCache.get(artworkUrl)?.let {
             accent = it
             return@LaunchedEffect
         }
         val sampled = extractDominantAccent(context, artworkUrl)
         if (sampled != null) {
-            artworkAccentCache[artworkUrl] = sampled
+            artworkAccentCache.put(artworkUrl, sampled)
             accent = sampled
         } else {
             accent = fallbackColor

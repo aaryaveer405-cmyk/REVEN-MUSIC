@@ -42,6 +42,51 @@ class DeezerProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
         return parseTracks(json.optJSONArray("data"))
     }
 
+    suspend fun getTrendingArtists(limit: Int = 10): List<Artist> {
+        val json = getJson("https://api.deezer.com/chart/0/artists?limit=$limit") ?: return emptyList()
+        val arr = json.optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                val id = a.optLong("id", 0L)
+                if (id == 0L) continue
+                add(
+                    Artist(
+                        id = "deezer_artist_$id",
+                        name = a.optString("name", "Artist"),
+                        imageUrl = a.optString("picture_big").ifBlank { a.optString("picture_medium") },
+                        followersCount = a.optInt("nb_fan", 0),
+                        sourceProvider = providerName,
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun getTrendingAlbums(limit: Int = 10): List<Album> {
+        val json = getJson("https://api.deezer.com/chart/0/albums?limit=$limit") ?: return emptyList()
+        val arr = json.optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val al = arr.optJSONObject(i) ?: continue
+                val id = al.optLong("id", 0L)
+                if (id == 0L) continue
+                val artistObj = al.optJSONObject("artist")
+                add(
+                    Album(
+                        id = "deezer_album_$id",
+                        title = al.optString("title", "Album"),
+                        artist = artistObj?.optString("name", "Artist") ?: "Artist",
+                        artistId = artistObj?.optLong("id", 0L)?.let { "deezer_artist_$it" }.orEmpty(),
+                        artworkUrl = al.optString("cover_big").ifBlank { al.optString("cover_medium") },
+                        trackCount = al.optInt("nb_tracks", 0),
+                        sourceProvider = providerName,
+                    )
+                )
+            }
+        }
+    }
+
     override suspend fun getTracksByMoodOrGenre(tag: String, limit: Int): List<Track> {
         return searchTracks(tag, limit)
     }

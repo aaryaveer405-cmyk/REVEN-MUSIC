@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.RevenConfig
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.FontPreference
+import com.example.domain.model.PerformanceProfile
 import com.example.domain.model.PlaybackSettings
 import com.example.domain.model.PlayerStyle
 import com.example.domain.model.ThemePreference
@@ -24,6 +25,12 @@ import java.util.UUID
 private val Context.revenDataStore: DataStore<Preferences> by preferencesDataStore(name = "reven_prefs")
 
 class UserPreferencesRepository(private val context: Context) {
+
+    private val fastPrefs = context.getSharedPreferences("reven_fast_prefs", Context.MODE_PRIVATE)
+
+    fun isOnboardingDoneSync(): Boolean {
+        return fastPrefs.getBoolean("onboarding_done", false)
+    }
 
     private object Keys {
         val USER_NAME = stringPreferencesKey("user_name")
@@ -39,6 +46,9 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTOPLAY_ENABLED = booleanPreferencesKey("autoplay_enabled")
         val GAPLESS_PLAYBACK = booleanPreferencesKey("gapless_playback")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val PERFORMANCE_PROFILE = stringPreferencesKey("performance_profile")
+        val REDUCE_BLUR_EFFECTS = booleanPreferencesKey("reduce_blur_effects")
+        val BATTERY_SAVER = booleanPreferencesKey("battery_saver")
         val THEME_PREF = stringPreferencesKey("theme_pref")
         val FONT_PREF = stringPreferencesKey("font_pref")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
@@ -50,7 +60,11 @@ class UserPreferencesRepository(private val context: Context) {
         val EQ_BANDS = stringPreferencesKey("eq_bands")
 
         val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
+        val DISMISSED_UPDATE_AT_MS = longPreferencesKey("dismissed_update_at_ms")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val CACHED_RELEASE_JSON = stringPreferencesKey("cached_release_json")
+        val CACHED_RELEASE_ETAG = stringPreferencesKey("cached_release_etag")
+        val CACHED_RELEASE_AT_MS = longPreferencesKey("cached_release_at_ms")
 
         val SAVED_QUEUE_IDS = stringPreferencesKey("saved_queue_ids")
         val SAVED_QUEUE_INDEX = intPreferencesKey("saved_queue_index")
@@ -58,11 +72,12 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val userProfile: Flow<UserProfile> = context.revenDataStore.data.map { prefs ->
+        val isDone = prefs[Keys.ONBOARDING_DONE] ?: fastPrefs.getBoolean("onboarding_done", false)
         UserProfile(
             name = prefs[Keys.USER_NAME].orEmpty(),
             listenerId = prefs[Keys.LISTENER_ID].orEmpty(),
             avatarUri = prefs[Keys.AVATAR_URI],
-            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false,
+            onboardingCompleted = isDone,
             termsAcceptedVersion = prefs[Keys.TERMS_VERSION] ?: 0,
             joinedAtMs = prefs[Keys.CREATED_AT_MS] ?: 0L,
         )
@@ -82,6 +97,9 @@ class UserPreferencesRepository(private val context: Context) {
             autoplayEnabled = prefs[Keys.AUTOPLAY_ENABLED] ?: true,
             gaplessPlayback = prefs[Keys.GAPLESS_PLAYBACK] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            performanceProfile = enumOrDefault(prefs[Keys.PERFORMANCE_PROFILE], PerformanceProfile.AUTO),
+            reduceBlurEffects = prefs[Keys.REDUCE_BLUR_EFFECTS] ?: false,
+            batterySaver = prefs[Keys.BATTERY_SAVER] ?: false,
             themePreference = enumOrDefault(prefs[Keys.THEME_PREF], ThemePreference.DARK_OBSIDIAN),
             fontPreference = enumOrDefault(prefs[Keys.FONT_PREF], FontPreference.INTER_EDITORIAL),
             playerStyle = enumOrDefault(prefs[Keys.PLAYER_STYLE], PlayerStyle.MODERN),
@@ -128,6 +146,7 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun completeOnboarding() {
+        fastPrefs.edit().putBoolean("onboarding_done", true).apply()
         context.revenDataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_DONE] = true
             if ((prefs[Keys.CREATED_AT_MS] ?: 0L) == 0L) {
@@ -146,6 +165,9 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.AUTOPLAY_ENABLED] = updated.autoplayEnabled
             prefs[Keys.GAPLESS_PLAYBACK] = updated.gaplessPlayback
             prefs[Keys.REDUCED_MOTION] = updated.reducedMotion
+            prefs[Keys.PERFORMANCE_PROFILE] = updated.performanceProfile.name
+            prefs[Keys.REDUCE_BLUR_EFFECTS] = updated.reduceBlurEffects
+            prefs[Keys.BATTERY_SAVER] = updated.batterySaver
             prefs[Keys.THEME_PREF] = updated.themePreference.name
             prefs[Keys.FONT_PREF] = updated.fontPreference.name
             prefs[Keys.PLAYER_STYLE] = updated.playerStyle.name
@@ -158,8 +180,40 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setDismissedUpdateTag(tag: String) {
-        context.revenDataStore.edit { it[Keys.DISMISSED_UPDATE_TAG] = tag }
+    suspend fun setDismissedUpdateTag(tag: String, dismissedAtMs: Long = System.currentTimeMillis()) {
+        context.revenDataStore.edit {
+            it[Keys.DISMISSED_UPDATE_TAG] = tag
+            it[Keys.DISMISSED_UPDATE_AT_MS] = dismissedAtMs
+        }
+    }
+
+    suspend fun getDismissedUpdateInfo(): Pair<String?, Long> {
+        val prefs = context.revenDataStore.data.first()
+        return prefs[Keys.DISMISSED_UPDATE_TAG] to (prefs[Keys.DISMISSED_UPDATE_AT_MS] ?: 0L)
+    }
+
+    suspend fun clearDismissedUpdate() {
+        context.revenDataStore.edit {
+            it.remove(Keys.DISMISSED_UPDATE_TAG)
+            it.remove(Keys.DISMISSED_UPDATE_AT_MS)
+        }
+    }
+
+    suspend fun saveCachedRelease(json: String, etag: String?, fetchedAtMs: Long = System.currentTimeMillis()) {
+        context.revenDataStore.edit { prefs ->
+            prefs[Keys.CACHED_RELEASE_JSON] = json
+            if (etag.isNullOrBlank()) prefs.remove(Keys.CACHED_RELEASE_ETAG) else prefs[Keys.CACHED_RELEASE_ETAG] = etag
+            prefs[Keys.CACHED_RELEASE_AT_MS] = fetchedAtMs
+        }
+    }
+
+    suspend fun getCachedRelease(): Triple<String?, String?, Long> {
+        val prefs = context.revenDataStore.data.first()
+        return Triple(
+            prefs[Keys.CACHED_RELEASE_JSON],
+            prefs[Keys.CACHED_RELEASE_ETAG],
+            prefs[Keys.CACHED_RELEASE_AT_MS] ?: 0L,
+        )
     }
 
     suspend fun getLastUpdateCheckMs(): Long {

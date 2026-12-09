@@ -8,7 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,14 +62,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
+import kotlin.math.abs
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.domain.model.PlaybackUiState
 import com.example.domain.model.Track
+import com.example.ui.performance.LocalPerformanceConfig
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -97,6 +98,7 @@ fun TrackArtwork(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val perfConfig = LocalPerformanceConfig.current
     Box(
         modifier = modifier
             .size(size)
@@ -114,7 +116,9 @@ fun TrackArtwork(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(artworkUrl)
-                    .crossfade(200)
+                    .size(perfConfig.decodeThumbnailMaxPx)
+                    .allowRgb565(perfConfig.useRgb565Decoding)
+                    .crossfade(if (perfConfig.reducedTransitions) 0 else 180)
                     .error(R.drawable.img_cover_fallback_1796719733351)
                     .placeholder(R.drawable.img_cover_fallback_1796719733351)
                     .build(),
@@ -283,6 +287,8 @@ fun TrackRowItem(
 @Composable
 fun FloatingMiniPlayer(
     playbackState: PlaybackUiState,
+    isDismissed: Boolean = false,
+    onDismiss: () -> Unit = {},
     onExpandPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -291,12 +297,13 @@ fun FloatingMiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val track = playbackState.currentTrack
+    val perfConfig = LocalPerformanceConfig.current
     val dynamicAccent = rememberArtworkAccentColor(
         artworkUrl = track?.artworkUrl,
         fallbackColor = MaterialTheme.colorScheme.primary,
     )
     AnimatedVisibility(
-        visible = track != null,
+        visible = track != null && !isDismissed,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier,
@@ -306,16 +313,21 @@ fun FloatingMiniPlayer(
                 (playbackState.positionMs.toFloat() / playbackState.durationMs).coerceIn(0f, 1f)
             } else 0f
             var dragOffsetX by remember(track.id) { mutableFloatStateOf(0f) }
+            var dragOffsetY by remember(track.id) { mutableFloatStateOf(0f) }
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color(0xFF151518).copy(alpha = 0.96f),
-                tonalElevation = 6.dp,
-                shadowElevation = 10.dp,
+                tonalElevation = if (perfConfig.enableComplexShadows) 6.dp else 0.dp,
+                shadowElevation = if (perfConfig.enableComplexShadows) 10.dp else 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
+                    .graphicsLayer {
+                        translationX = dragOffsetX
+                        translationY = dragOffsetY
+                        alpha = (1f - (dragOffsetY / 180f)).coerceIn(0.35f, 1f)
+                    }
                     .border(
                         width = 0.6.dp,
                         color = Color.White.copy(alpha = 0.08f),
@@ -323,18 +335,28 @@ fun FloatingMiniPlayer(
                     )
                     .clip(RoundedCornerShape(16.dp))
                     .pointerInput(track.id) {
-                        detectHorizontalDragGestures(
+                        detectDragGestures(
                             onDragEnd = {
-                                if (dragOffsetX < -90f) {
+                                if (dragOffsetY > 75f && abs(dragOffsetY) >= abs(dragOffsetX)) {
+                                    onDismiss()
+                                } else if (dragOffsetX < -90f) {
                                     onSkipNext()
                                 } else if (dragOffsetX > 90f) {
                                     onSkipPrevious()
                                 }
                                 dragOffsetX = 0f
+                                dragOffsetY = 0f
                             },
-                            onDragCancel = { dragOffsetX = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-150f, 150f)
+                            onDragCancel = {
+                                dragOffsetX = 0f
+                                dragOffsetY = 0f
+                            },
+                            onDrag = { _, dragAmount ->
+                                if (dragOffsetY == 0f && abs(dragAmount.x) > abs(dragAmount.y)) {
+                                    dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-150f, 150f)
+                                } else if (dragOffsetX == 0f && (dragAmount.y > 0f || dragOffsetY > 0f)) {
+                                    dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(0f, 150f)
+                                }
                             },
                         )
                     }
@@ -345,7 +367,7 @@ fun FloatingMiniPlayer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TrackArtwork(
@@ -388,7 +410,7 @@ fun FloatingMiniPlayer(
                                     imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(28.dp),
+                                    modifier = Modifier.size(26.dp),
                                 )
                             }
                         }
@@ -402,7 +424,20 @@ fun FloatingMiniPlayer(
                                 imageVector = Icons.Rounded.SkipNext,
                                 contentDescription = "Next track",
                                 tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("mini_player_dismiss"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss mini player",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

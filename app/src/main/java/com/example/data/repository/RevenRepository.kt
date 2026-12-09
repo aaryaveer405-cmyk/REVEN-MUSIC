@@ -44,7 +44,7 @@ class RevenRepository(
     val playlistsWithTracks: Flow<List<Playlist>> = combine(
         playlistDao.observePlaylists(),
         playlistDao.observeAllCrossRefs(),
-        trackDao.observeCachedTracks(500),
+        playlistDao.observeAllPlaylistTracks(),
     ) { playlists, refs, tracks ->
         val trackMap = tracks.associate { it.id to it.toDomain() }
         val refsByPlaylist = refs.groupBy { it.playlistId }
@@ -237,34 +237,105 @@ class RevenRepository(
     suspend fun createPlaylist(
         name: String,
         description: String = "",
+        artworkUrl: String = "",
         initialTracks: List<Track> = emptyList(),
         isImported: Boolean = false,
         importSource: String? = null,
     ): String {
+        val uniqueTracks = deduplicateTracksPreservingOrder(initialTracks)
         val id = "pl_${UUID.randomUUID().toString().take(8)}"
+        val resolvedArt = artworkUrl.ifBlank { uniqueTracks.firstOrNull()?.artworkUrl.orEmpty() }
         playlistDao.upsertPlaylist(
             PlaylistEntity(
                 id = id,
                 name = name.trim().ifBlank { "Untitled Playlist" },
                 description = description,
-                artworkUrl = initialTracks.firstOrNull()?.artworkUrl.orEmpty(),
+                artworkUrl = resolvedArt,
                 isPinned = false,
                 isImported = isImported,
                 importSource = importSource,
                 createdAtMs = System.currentTimeMillis(),
             )
         )
-        initialTracks.forEachIndexed { idx, track ->
-            ensureTrackSaved(track)
-            playlistDao.insertPlaylistTrack(PlaylistTrackCrossRef(id, track.id, idx))
+        if (uniqueTracks.isNotEmpty()) {
+            val existing = trackDao.getTracksByIds(uniqueTracks.map { it.id }).associateBy { it.id }
+            val entities = uniqueTracks.map { t ->
+                val old = existing[t.id]
+                t.toEntity(
+                    existingLiked = old?.isLiked ?: t.isLiked,
+                    existingLikedAt = old?.likedAtMs ?: 0L,
+                    existingLocalPath = old?.localFilePath ?: t.localFilePath,
+                )
+            }
+            trackDao.upsertTracks(entities)
+            val refs = uniqueTracks.mapIndexed { idx, track ->
+                PlaylistTrackCrossRef(id, track.id, idx)
+            }
+            playlistDao.insertPlaylistTracks(refs)
         }
         return id
     }
 
     suspend fun addTrackToPlaylist(playlistId: String, track: Track) {
-        ensureTrackSaved(track)
-        val nextOrder = playlistDao.nextSortOrder(playlistId)
-        playlistDao.insertPlaylistTrack(PlaylistTrackCrossRef(playlistId, track.id, nextOrder))
+        addTracksToPlaylist(playlistId, listOf(track))
+    }
+
+    suspend fun addTracksToPlaylist(playlistId: String, tracks: List<Track>): Int {
+        if (tracks.isEmpty()) return 0
+        val existingTracks = playlistDao.getTracksForPlaylist(playlistId)
+        val existingIds = existingTracks.map { it.id }.toSet()
+        val existingSigs = existingTracks.map { trackSignature(it.title, it.artist) }.toSet()
+        val toAdd = deduplicateTracksPreservingOrder(
+            tracks = tracks,
+            existingIds = existingIds,
+            existingSignatures = existingSigs,
+        )
+        if (toAdd.isEmpty()) return 0
+
+        val savedMap = trackDao.getTracksByIds(toAdd.map { it.id }).associateBy { it.id }
+        val entities = toAdd.map { t ->
+            val old = savedMap[t.id]
+            t.toEntity(
+                existingLiked = old?.isLiked ?: t.isLiked,
+                existingLikedAt = old?.likedAtMs ?: 0L,
+                existingLocalPath = old?.localFilePath ?: t.localFilePath,
+            )
+        }
+        trackDao.upsertTracks(entities)
+        var order = playlistDao.nextSortOrder(playlistId)
+        val refs = toAdd.map { track ->
+            PlaylistTrackCrossRef(playlistId, track.id, order++)
+        }
+        playlistDao.insertPlaylistTracks(refs)
+        return toAdd.size
+    }
+
+    companion object {
+        fun trackSignature(title: String, artist: String): String {
+            val normTitle = title.trim().lowercase().replace(Regex("""\s+"""), " ")
+            val normArtist = artist.trim().lowercase().replace(Regex("""\s+"""), " ")
+            return "$normTitle|$normArtist"
+        }
+
+        fun deduplicateTracksPreservingOrder(
+            tracks: List<Track>,
+            existingIds: Set<String> = emptySet(),
+            existingSignatures: Set<String> = emptySet(),
+        ): List<Track> {
+            val seenIds = existingIds.toMutableSet()
+            val seenSigs = existingSignatures.toMutableSet()
+            val result = ArrayList<Track>(tracks.size)
+            for (track in tracks) {
+                val sig = trackSignature(track.title, track.artist)
+                val addedId = seenIds.add(track.id)
+                val hasMeaningfulSig = track.title.isNotBlank()
+                val addedSig = if (hasMeaningfulSig) seenSigs.add(sig) else true
+                if (addedId && addedSig) {
+                    result.add(track)
+                }
+            }
+            return result
+        }
     }
 
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {

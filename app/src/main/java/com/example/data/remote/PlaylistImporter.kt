@@ -13,6 +13,7 @@ import java.net.URLEncoder
 data class ImportedPlaylistData(
     val title: String,
     val sourceLabel: String,
+    val artworkUrl: String = "",
     val resolvedTracks: List<Track>,
     val unresolvedQueries: List<String>,
 )
@@ -26,9 +27,14 @@ class PlaylistImporter(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val catalogEngine: CatalogEngine,
+    private val deezerProvider: DeezerProvider? = null,
+    private val pipedYouTubeProvider: PipedYouTubeProvider? = null,
 ) {
 
-    suspend fun importFromFileUri(uri: Uri): PlaylistImportResult = withContext(Dispatchers.IO) {
+    suspend fun importFromFileUri(
+        uri: Uri,
+        onProgress: suspend (processed: Int, total: Int) -> Unit = { _, _ -> },
+    ): PlaylistImportResult = withContext(Dispatchers.IO) {
         val text = runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return@withContext PlaylistImportResult.Error("Unable to read the selected playlist file.")
@@ -44,9 +50,12 @@ class PlaylistImporter(
             )
         }
 
+        val subset = parsed.take(100)
+        val total = subset.size
         val resolved = mutableListOf<Track>()
         val unresolved = mutableListOf<String>()
-        parsed.take(40).forEach { entry ->
+
+        subset.forEachIndexed { idx, entry ->
             if (entry.directUrl != null && entry.directUrl.startsWith("http")) {
                 resolved.add(
                     Track(
@@ -62,6 +71,7 @@ class PlaylistImporter(
                 val match = catalogEngine.searchAll(query).tracks.firstOrNull()
                 if (match != null) resolved.add(match) else unresolved.add(query)
             }
+            onProgress(idx + 1, total)
         }
 
         if (resolved.isEmpty()) {
@@ -71,6 +81,7 @@ class PlaylistImporter(
                 ImportedPlaylistData(
                     title = fileName,
                     sourceLabel = if (isM3u) "M3U File" else "CSV File",
+                    artworkUrl = resolved.firstOrNull()?.artworkUrl.orEmpty(),
                     resolvedTracks = resolved.distinctBy { it.id },
                     unresolvedQueries = unresolved,
                 )
@@ -78,29 +89,139 @@ class PlaylistImporter(
         }
     }
 
-    suspend fun importFromLink(rawUrl: String): PlaylistImportResult = withContext(Dispatchers.IO) {
+    suspend fun importFromLink(
+        rawUrl: String,
+        onProgress: suspend (processed: Int, total: Int) -> Unit = { _, _ -> },
+    ): PlaylistImportResult = withContext(Dispatchers.IO) {
         val url = rawUrl.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             return@withContext PlaylistImportResult.Error("Please enter a valid https:// playlist link.")
         }
 
         val isSpotify = url.contains("spotify.com", ignoreCase = true)
-        val isYouTube = url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true)
+        val isAppleMusic = url.contains("music.apple.com", ignoreCase = true)
+        val isYouTube = url.contains("youtube.com", ignoreCase = true) ||
+            url.contains("music.youtube.com", ignoreCase = true) ||
+            url.contains("youtu.be", ignoreCase = true)
+        val isTidal = url.contains("tidal.com", ignoreCase = true)
+        val isDeezer = url.contains("deezer.com", ignoreCase = true)
 
-        if (!isSpotify && !isYouTube) {
+        if (!isSpotify && !isAppleMusic && !isYouTube && !isTidal && !isDeezer) {
             return@withContext PlaylistImportResult.Error(
-                "Supported links: public Spotify or YouTube Music playlist URLs, or import CSV/M3U files."
+                "Supported public playlist links: Spotify, Apple Music, YouTube / YouTube Music, Tidal, or Deezer — or import CSV / M3U files."
             )
         }
 
-        val sourceLabel = if (isSpotify) "Spotify Link" else "YouTube Music Link"
-        val oembedEndpoint = if (isSpotify) {
-            "https://open.spotify.com/oembed?url=${URLEncoder.encode(url, "UTF-8")}"
-        } else {
-            "https://www.youtube.com/oembed?url=${URLEncoder.encode(url, "UTF-8")}&format=json"
+        // 1. Direct YouTube / YouTube Music playlist ID fetch
+        if (isYouTube && pipedYouTubeProvider != null) {
+            val listId = extractYouTubePlaylistId(url)
+            if (!listId.isNullOrBlank()) {
+                val ytTracks = runCatching { pipedYouTubeProvider.getPlaylistTracks("yt_pl_$listId") }.getOrDefault(emptyList())
+                if (ytTracks.isNotEmpty()) {
+                    val oembedTitle = fetchOembedTitle("https://www.youtube.com/oembed?url=${URLEncoder.encode(url, "UTF-8")}&format=json")
+                    onProgress(ytTracks.size, ytTracks.size)
+                    return@withContext PlaylistImportResult.Success(
+                        ImportedPlaylistData(
+                            title = oembedTitle ?: "YouTube Playlist",
+                            sourceLabel = "YouTube Music Link",
+                            artworkUrl = ytTracks.firstOrNull()?.artworkUrl.orEmpty(),
+                            resolvedTracks = ytTracks.distinctBy { it.id },
+                            unresolvedQueries = emptyList(),
+                        )
+                    )
+                }
+            }
         }
 
-        val playlistTitle = runCatching {
+        // 2. Direct Deezer playlist fetch
+        if (isDeezer && deezerProvider != null) {
+            val dzId = Regex("""playlist/(\d+)""").find(url)?.groupValues?.getOrNull(1)
+            if (!dzId.isNullOrBlank()) {
+                val dzJson = runCatching {
+                    val req = Request.Builder().url("https://api.deezer.com/playlist/$dzId").build()
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) JSONObject(resp.body?.string().orEmpty()) else null
+                    }
+                }.getOrNull()
+                val dzTitle = dzJson?.optString("title")?.takeIf { it.isNotBlank() }
+                val dzArt = dzJson?.optString("picture_big").orEmpty()
+                val dzTracks = runCatching { deezerProvider.getPlaylistTracks("deezer_pl_$dzId") }.getOrDefault(emptyList())
+                if (dzTracks.isNotEmpty()) {
+                    onProgress(dzTracks.size, dzTracks.size)
+                    return@withContext PlaylistImportResult.Success(
+                        ImportedPlaylistData(
+                            title = dzTitle ?: "Deezer Playlist",
+                            sourceLabel = "Deezer Link",
+                            artworkUrl = dzArt.ifBlank { dzTracks.firstOrNull()?.artworkUrl.orEmpty() },
+                            resolvedTracks = dzTracks.distinctBy { it.id },
+                            unresolvedQueries = emptyList(),
+                        )
+                    )
+                }
+            }
+        }
+
+        // 3. Public HTML/oEmbed fallback (Spotify, Apple Music, Tidal, or YouTube fallback)
+        val sourceLabel = when {
+            isSpotify -> "Spotify Link"
+            isAppleMusic -> "Apple Music Link"
+            isTidal -> "Tidal Link"
+            isDeezer -> "Deezer Link"
+            else -> "YouTube Music Link"
+        }
+        val oembedEndpoint = when {
+            isSpotify -> "https://open.spotify.com/oembed?url=${URLEncoder.encode(url, "UTF-8")}"
+            isYouTube -> "https://www.youtube.com/oembed?url=${URLEncoder.encode(url, "UTF-8")}&format=json"
+            else -> null
+        }
+
+        val (htmlTitle, extractedQueries) = extractPublicHtmlMetadata(url)
+        val playlistTitle = oembedEndpoint?.let { fetchOembedTitle(it) } ?: htmlTitle
+        val effectiveQueries = extractedQueries.ifEmpty {
+            if (!playlistTitle.isNullOrBlank()) listOf(playlistTitle) else emptyList()
+        }
+
+        if (effectiveQueries.isEmpty()) {
+            val guidance = "This playlist is private or does not expose public track details. Sign in with your account or import a CSV / M3U file instead."
+            return@withContext PlaylistImportResult.Error(guidance)
+        }
+
+        val subset = effectiveQueries.take(40)
+        val resolved = mutableListOf<Track>()
+        val unresolved = mutableListOf<String>()
+        subset.forEachIndexed { idx, q ->
+            val tracks = catalogEngine.searchAll(q).tracks
+            if (tracks.isNotEmpty()) {
+                if (extractedQueries.isEmpty()) {
+                    resolved.addAll(tracks.take(6))
+                } else {
+                    resolved.add(tracks.first())
+                }
+            } else {
+                unresolved.add(q)
+            }
+            onProgress(idx + 1, subset.size)
+        }
+
+        if (resolved.isEmpty()) {
+            PlaylistImportResult.Error(
+                "Found '${playlistTitle ?: "playlist"}', but no matching public tracks were available. Try signing in with your account or importing CSV / M3U."
+            )
+        } else {
+            PlaylistImportResult.Success(
+                ImportedPlaylistData(
+                    title = playlistTitle ?: "Imported $sourceLabel",
+                    sourceLabel = sourceLabel,
+                    artworkUrl = resolved.firstOrNull()?.artworkUrl.orEmpty(),
+                    resolvedTracks = resolved.distinctBy { it.id },
+                    unresolvedQueries = unresolved,
+                )
+            )
+        }
+    }
+
+    private fun fetchOembedTitle(oembedEndpoint: String): String? {
+        return runCatching {
             val req = Request.Builder().url(oembedEndpoint).build()
             okHttpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
@@ -108,51 +229,15 @@ class PlaylistImporter(
                 } else null
             }
         }.getOrNull()
-
-        // Try fetching public page metadata for visible track titles without bypassing auth/DRM
-        val extractedQueries = extractPublicTrackQueries(url)
-        val effectiveQueries = if (extractedQueries.isNotEmpty()) {
-            extractedQueries
-        } else if (!playlistTitle.isNullOrBlank()) {
-            listOf(playlistTitle)
-        } else {
-            return@withContext PlaylistImportResult.Error(
-                "This playlist appears private or unavailable publicly. Export it as CSV/M3U to import directly."
-            )
-        }
-
-        val resolved = mutableListOf<Track>()
-        val unresolved = mutableListOf<String>()
-        effectiveQueries.take(25).forEach { q ->
-            val tracks = catalogEngine.searchAll(q).tracks
-            if (tracks.isNotEmpty()) {
-                if (extractedQueries.isEmpty()) {
-                    resolved.addAll(tracks.take(8))
-                } else {
-                    resolved.add(tracks.first())
-                }
-            } else {
-                unresolved.add(q)
-            }
-        }
-
-        if (resolved.isEmpty()) {
-            PlaylistImportResult.Error(
-                "Found '${playlistTitle ?: "playlist"}', but no matching public catalog tracks were resolved. Try importing an exported CSV/M3U file."
-            )
-        } else {
-            PlaylistImportResult.Success(
-                ImportedPlaylistData(
-                    title = playlistTitle ?: "Imported $sourceLabel",
-                    sourceLabel = sourceLabel,
-                    resolvedTracks = resolved.distinctBy { it.id },
-                    unresolvedQueries = unresolved,
-                )
-            )
-        }
     }
 
-    private fun extractPublicTrackQueries(url: String): List<String> {
+    private fun extractYouTubePlaylistId(url: String): String? {
+        return runCatching {
+            Uri.parse(url).getQueryParameter("list")?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(url)?.groupValues?.getOrNull(1)
+    }
+
+    private fun extractPublicHtmlMetadata(url: String): Pair<String?, List<String>> {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
@@ -162,21 +247,28 @@ class PlaylistImporter(
                 if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
             }
         }.getOrDefault("")
-        if (html.isBlank()) return emptyList()
+        if (html.isBlank()) return null to emptyList()
+
+        val ogTitle = Regex("""<meta\s+(?:property|name)="og:title"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
 
         val metaSongTitles = Regex("""<meta\s+(?:property|name)="music:song"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE)
+            .findAll(html).map { it.groupValues[1].trim() }.toList()
+        val ariaTrackTitles = Regex("""aria-label="track\s+([^"]+)"""", RegexOption.IGNORE_CASE)
+            .findAll(html).map { it.groupValues[1].trim() }.toList()
+        val jsonLdTracks = Regex(""""@type"\s*:\s*"MusicRecording"[^}]*"name"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE)
             .findAll(html).map { it.groupValues[1].trim() }.toList()
         val ogDesc = Regex("""<meta\s+(?:property|name)="og:description"\s+content="([^"]+)"""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1)?.trim().orEmpty()
 
         val queries = mutableListOf<String>()
-        if (metaSongTitles.isNotEmpty()) {
-            queries.addAll(metaSongTitles.take(15))
-        }
+        if (jsonLdTracks.isNotEmpty()) queries.addAll(jsonLdTracks.take(40))
+        if (metaSongTitles.isNotEmpty()) queries.addAll(metaSongTitles.take(25))
+        if (ariaTrackTitles.isNotEmpty()) queries.addAll(ariaTrackTitles.take(25))
         if (ogDesc.contains("·")) {
             ogDesc.split("·").map { it.trim() }.filter { it.length > 2 }.take(6).let { queries.addAll(it) }
         }
-        return queries.distinct()
+        return ogTitle to queries.distinct()
     }
 
     internal data class ParsedEntry(

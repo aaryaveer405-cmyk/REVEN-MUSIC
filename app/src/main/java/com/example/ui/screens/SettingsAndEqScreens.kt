@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -71,12 +72,15 @@ import coil.compose.AsyncImage
 import com.example.RevenConfig
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.FontPreference
+import com.example.domain.model.PerformanceProfile
 import com.example.domain.model.PlaybackSettings
 import com.example.domain.model.PlaybackUiState
 import com.example.domain.model.PlayerStyle
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.UpdateReleaseInfo
 import com.example.ui.components.RevenTopBar
+import com.example.ui.performance.DeviceCapabilities
+import com.example.ui.performance.ResolvedPerformanceConfig
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -88,9 +92,13 @@ fun SettingsScreen(
     storageUsedBytes: Long,
     availableUpdate: UpdateReleaseInfo?,
     updateCheckMessage: String?,
+    deviceCapabilities: DeviceCapabilities = DeviceCapabilities(),
+    performanceConfig: ResolvedPerformanceConfig = ResolvedPerformanceConfig(),
     userAvatarUri: String? = null,
     onOpenProfile: () -> Unit = {},
     onOpenImport: () -> Unit = {},
+    onClearImageCache: () -> Unit = {},
+    onClearTempCache: () -> Unit = {},
     onBack: () -> Unit,
     onUpdateSettings: ((PlaybackSettings) -> PlaybackSettings) -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -469,12 +477,94 @@ fun SettingsScreen(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Animation, blur & battery tuning are in Settings > Performance.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9A9AA2),
+                        )
+                    }
+                }
+            }
+
+            // Dedicated Performance Section (Auto / Lite / Balanced / Performance, Toggles, Cache Clear — NO FPS selector)
+            if (matchesQuery("performance", "lite", "balanced", "auto", "animation", "blur", "battery", "cache", "smooth", "60")) {
+                item(key = "set_performance") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Tune,
+                        title = "Performance",
+                        expanded = isSectionExpanded("performance"),
+                        onToggle = { toggleSection("performance") },
+                    ) {
+                        Text(
+                            text = "Detected: ${deviceCapabilities.tier.label} · ${deviceCapabilities.totalRamMb} MB RAM · ${deviceCapabilities.cpuCores} cores · Active: ${performanceConfig.effectiveTier.label} (60 FPS cap)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9A9AA2),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text("Performance Profile", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PerformanceProfile.entries.forEach { profile ->
+                                ChoiceChip(
+                                    label = profile.label,
+                                    selected = settings.performanceProfile == profile,
+                                    onClick = { onUpdateSettings { it.copy(performanceProfile = profile) } },
+                                    modifier = Modifier.testTag("perf_profile_${profile.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = settings.performanceProfile.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF8E8E93),
+                        )
+                        Spacer(Modifier.height(10.dp))
                         SettingsToggleRow(
-                            title = "Low-End Performance Mode",
-                            subtitle = "Lightweight animations and minimal blur",
+                            title = "Reduce Animations",
+                            subtitle = "Simplify screen, sheet & marquee motion",
                             checked = settings.reducedMotion,
                             onCheckedChange = { c -> onUpdateSettings { it.copy(reducedMotion = c) } },
                         )
+                        SettingsToggleRow(
+                            title = "Reduce Blur Effects",
+                            subtitle = "Disable GPU blur layers for steadier framing",
+                            checked = settings.reduceBlurEffects,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(reduceBlurEffects = c) } },
+                        )
+                        SettingsToggleRow(
+                            title = "Battery Saver",
+                            subtitle = "Use lightest 60 FPS rendering & smaller image buffers",
+                            checked = settings.batterySaver,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(batterySaver = c) } },
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onClearImageCache,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_clear_image_cache"),
+                            ) {
+                                Text("Clear Image Cache", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onClearTempCache,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_clear_temp_cache"),
+                            ) {
+                                Text("Clear Temp Cache", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
@@ -942,11 +1032,12 @@ private fun ChoiceChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(50),
         color = if (selected) Color.White else Color(0xFF1E1E24),
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick),
     ) {

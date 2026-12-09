@@ -12,7 +12,7 @@ sealed interface RevenRoute {
     // Primary tabs
     @Serializable data object Home : RevenRoute
     @Serializable data object Search : RevenRoute
-    @Serializable data object Library : RevenRoute
+    @Serializable data class Library(val openImporter: Boolean = false) : RevenRoute
     @Serializable data object Hub : RevenRoute
 
     // Secondary routes

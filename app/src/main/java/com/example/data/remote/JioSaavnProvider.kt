@@ -13,6 +13,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.DESKeySpec
@@ -37,12 +38,21 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
         "https://jiosaavn-api-privatecvc2.vercel.app",
     )
 
-    private suspend fun getJson(url: String): JSONObject? = withContext(Dispatchers.IO) {
+    private val streamCache = androidx.collection.LruCache<String, ResolvedAudioStream>(250)
+
+    private val fastClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun getJson(url: String, client: OkHttpClient = okHttpClient): JSONObject? = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).apply {
             officialHeaders.forEach { (k, v) -> header(k, v) }
         }.build()
         runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val raw = resp.body?.string().orEmpty().trim()
                 when {
@@ -225,9 +235,15 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
         val cleanId = songId.removePrefix("saavn_").removePrefix("jiosaavn://").trim()
         if (cleanId.isBlank()) return null
 
+        val cacheKey = "${cleanId}_${quality.name}"
+        streamCache.get(cacheKey)?.let { return it }
+
         // 1. Official song.getDetails
         val encId = URLEncoder.encode(cleanId, "UTF-8")
-        val officialJson = getJson("https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&pids=$encId")
+        val officialJson = getJson(
+            "https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&pids=$encId",
+            client = fastClient,
+        )
         val songObj = officialJson?.optJSONObject(cleanId)
             ?: officialJson?.optJSONArray("songs")?.optJSONObject(0)
         if (songObj != null) {
@@ -244,19 +260,20 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
                     url = url,
                     durationMs = durSec * 1000L,
                     codecLabel = "M4A",
-                )
+                ).also { streamCache.put(cacheKey, it) }
             }
         }
 
         // 2. Mirror lookup
         for (host in mirrorHosts) {
-            val mirrorJson = getJson("$host/api/songs/$encId") ?: continue
+            val mirrorJson = getJson("$host/api/songs/$encId", client = fastClient) ?: continue
             val song = mirrorJson.optJSONArray("data")?.optJSONObject(0) ?: continue
             val downloadArr = song.optJSONArray("downloadUrl") ?: continue
             val bestUrl = pickMirrorDownloadUrl(downloadArr, quality)
             if (!bestUrl.isNullOrBlank()) {
                 val durSec = song.optLong("duration", 210L).coerceAtLeast(46L)
                 return ResolvedAudioStream(url = bestUrl, durationMs = durSec * 1000L, codecLabel = "M4A")
+                    .also { streamCache.put(cacheKey, it) }
             }
         }
         return null
@@ -266,7 +283,7 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
      * Searches JioSaavn for the best full-length match and immediately returns a playable Track.
      */
     suspend fun searchAndResolveBest(query: String, quality: AudioQuality): Track? {
-        val candidates = searchTracks(query, limit = 6)
+        val candidates = searchTracks(query, limit = 3)
         for (candidate in candidates) {
             if (candidate.streamUrl.startsWith("http")) {
                 return applyQualitySuffix(candidate, quality)

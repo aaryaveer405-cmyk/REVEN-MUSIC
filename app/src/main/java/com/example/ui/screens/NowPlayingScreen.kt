@@ -121,6 +121,7 @@ import com.example.ui.components.SleepTimerModalSheet
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.rememberArtworkAccentColor
+import com.example.ui.performance.LocalPerformanceConfig
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -173,6 +174,8 @@ fun NowPlayingScreen(
     }
 
     val track = playbackState.currentTrack
+    val perfConfig = LocalPerformanceConfig.current
+    val effectiveReducedMotion = playbackSettings.reducedMotion || perfConfig.reducedTransitions
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var showQuickActions by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
@@ -258,7 +261,9 @@ fun NowPlayingScreen(
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(track.artworkUrl)
-                            .crossfade(300)
+                            .size(perfConfig.decodeHeroMaxPx)
+                            .allowRgb565(perfConfig.useRgb565Decoding)
+                            .crossfade(if (perfConfig.reducedTransitions) 0 else 240)
                             .error(R.drawable.img_cover_fallback_1796719733351)
                             .build(),
                         contentDescription = track.title,
@@ -424,7 +429,7 @@ fun NowPlayingScreen(
                                     artworkUrl = track.artworkUrl,
                                     title = track.title,
                                     isPlaying = playbackState.isPlaying,
-                                    reducedMotion = playbackSettings.reducedMotion,
+                                    reducedMotion = effectiveReducedMotion || !perfConfig.enableAmbientAnimation,
                                     accentColor = dynamicAccent,
                                 )
                             }
@@ -446,7 +451,8 @@ fun NowPlayingScreen(
                                 lyricsResult = lyricsResult,
                                 isLoading = isLyricsLoading,
                                 currentPositionMs = playbackState.positionMs,
-                                reducedMotion = playbackSettings.reducedMotion,
+                                reducedMotion = effectiveReducedMotion,
+                                enableBlur = perfConfig.enableBlur,
                                 onSeekTo = onSeekTo,
                             )
                         }
@@ -471,8 +477,8 @@ fun NowPlayingScreen(
                 // Floating Right-Edge Action Rail (matches screenshot 2 cleanly!)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showQuickActions,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 },
-                    exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
+                    enter = if (effectiveReducedMotion) fadeIn(tween(100)) else fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 },
+                    exit = if (effectiveReducedMotion) fadeOut(tween(80)) else fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 5 },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 20.dp, bottom = 12.dp),
@@ -547,6 +553,16 @@ fun NowPlayingScreen(
                                 val styles = PlayerStyle.entries
                                 val next = styles[(playbackSettings.playerStyle.ordinal + 1) % styles.size]
                                 onSelectPlayerStyle(next)
+                            },
+                        )
+                        ExpandedActionPill(
+                            label = "Stop playback",
+                            icon = Icons.Rounded.Close,
+                            tag = "now_playing_stop_playback",
+                            onClick = {
+                                showQuickActions = false
+                                onClearQueue()
+                                onCollapse()
                             },
                         )
                     }
@@ -889,6 +905,7 @@ private fun SyncedLyricsPanel(
     isLoading: Boolean,
     currentPositionMs: Long,
     reducedMotion: Boolean,
+    enableBlur: Boolean,
     onSeekTo: (Long) -> Unit,
 ) {
     if (isLoading) {
@@ -952,7 +969,7 @@ private fun SyncedLyricsPanel(
         ) {
             itemsIndexed(lines, key = { idx, line -> "${idx}_${line.timestampMs}" }) { index, line ->
                 val isActive = !lyricsResult.isSynced || index == activeIndex
-                val blurModifier = if (!isActive && !reducedMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val blurModifier = if (!isActive && enableBlur && !reducedMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Modifier.blur(1.4.dp)
                 } else {
                     Modifier
@@ -1011,7 +1028,12 @@ private fun InteractiveQueuePanel(
                     Switch(checked = autoplayEnabled, onCheckedChange = onToggleAutoplay)
                     Spacer(Modifier.width(4.dp))
                     if (playbackState.queue.isNotEmpty()) {
-                        TextButton(onClick = onClearQueue) { Text("Clear", color = Color.White) }
+                        TextButton(
+                            onClick = onClearQueue,
+                            modifier = Modifier.testTag("now_playing_clear_queue"),
+                        ) {
+                            Text("Clear", color = Color.White)
+                        }
                     }
                 }
             }

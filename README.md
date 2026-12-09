@@ -1,58 +1,158 @@
-<p align="center">
-  <img src="app/src/main/res/drawable/ic_reven_logo_src_1796719731714.jpg" width="96" alt="REVEN Logo" />
+<div align="center">
+
+<br/>
+
+<img src="app/src/main/res/drawable/ic_reven_logo_src_1796719731714.jpg" width="92" alt="REVEN Logo" />
+
+<h1>REVEN</h1>
+
+<p><strong>Pure sound. Zero noise.</strong></p>
+
+<p>
+  An independent dark monochrome music player for Android crafted with Kotlin, Jetpack Compose, and Android Media3.
 </p>
 
-<h1 align="center">REVEN</h1>
-
-<p align="center">
-  <strong>Pure sound. Zero noise.</strong><br/>
-  A minimalist dark Android music player built with Kotlin, Jetpack Compose, and Android Media3.
-</p>
-
-<p align="center">
-  Version <strong>8.70.00</strong> · Package <code>com.reven.music</code> · Android 7.0+ (API 24+)
-</p>
-
-<p align="center">
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/download/v8.70.00/REVEN-8.70.00-debug.apk">
-    <img src="https://img.shields.io/badge/Direct%20Download%20APK-REVEN%20v8.70.00-white?style=for-the-badge&logo=android&logoColor=black&labelColor=111115" alt="Download Latest APK" />
+<p>
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
+    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/Reven?label=Latest%20Stable&style=for-the-badge&color=ffffff&labelColor=0d0d10" alt="Latest Stable Version" />
+  </a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-1c1c22?style=for-the-badge&logo=android&logoColor=white&labelColor=0d0d10" alt="Android Application" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/aaryaveer405-cmyk/Reven?style=for-the-badge&color=1c1c22&labelColor=0d0d10" alt="MIT License" />
   </a>
 </p>
 
+<br/>
+
+<p>
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk">
+    <img src="https://img.shields.io/badge/DOWNLOAD%20REVEN-Latest%20Stable%20APK-ffffff?style=for-the-badge&logo=android&logoColor=black&labelColor=111116" alt="DOWNLOAD REVEN" />
+  </a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases">
+    <img src="https://img.shields.io/badge/ALL%20RELEASES-Browse%20Version%20History-26262e?style=for-the-badge&logo=github&logoColor=white&labelColor=111116" alt="ALL RELEASES" />
+  </a>
+</p>
+
+<sub>Package <code>com.reven.music</code> · Signed APK · Direct GitHub Releases delivery</sub>
+
+<br/><br/>
+
+</div>
+
 ---
 
-## Overview
+## Latest Release
 
-**REVEN** is an independent, local-first Android music player designed around a monochrome obsidian dark interface, crisp `Plus Jakarta Sans` & `JetBrains Mono` typography, smooth audio transitions, and seamless music discovery.
+<p>
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
+    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/Reven?label=Stable%20Version&style=flat-square&color=ffffff&labelColor=141418" alt="Latest Stable Release" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
+    <img src="https://img.shields.io/github/release-date/aaryaveer405-cmyk/Reven?label=Release%20Date&style=flat-square&color=2a2a32&labelColor=141418" alt="Latest Release Date" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases">
+    <img src="https://img.shields.io/github/downloads/aaryaveer405-cmyk/Reven/total?label=Total%20Downloads&style=flat-square&color=2a2a32&labelColor=141418" alt="Total Release Downloads" />
+  </a>
+</p>
 
-## Features
+Every push to `main` and every version tag builds cleanly via [GitHub Actions](.github/workflows/android-build.yml) and publishes `REVEN.apk` alongside versioned build assets under [GitHub Releases](https://github.com/aaryaveer405-cmyk/Reven/releases).
 
-- **Smooth Audio Engine (Media3 / ExoPlayer)**: First-tap full-length playback, gapless queue preloading, configurable crossfade (0–12s), smooth fade-in on start and fade-out on pause/stop, automatic network retry, and audio focus management.
-- **Background & Lock-Screen Playback**: Foreground `MediaSessionService` with media notification controls, Bluetooth & headphone disconnect pause handling, swipeable floating mini-player, and persistent queue restoration.
-- **Full-Length Multi-Provider Music Catalog**: Automatically resolves and streams full songs via **JioSaavn** (up to 320kbps AAC/M4A), **YouTube Music** (Piped/Invidious/InnerTube), **Audius**, **Internet Archive**, and **Zero-Permission SAF Local Audio** (`MP3`/`FLAC`/`WAV`), with an in-player **Source Switcher**.
-- **Weighted Taste Recommendations**: Local-first personalization combining recency-decayed play history, listening duration, liked-track boosts, Deezer related-artist graphs, **Quick Picks** 4-row grid, **Speed Dial**, and **Forgotten Favorites**.
-- **Adaptive Artwork & Player Styles**: Dynamic dominant-color gradient extraction from album artwork plus **Modern**, **Vinyl**, and **Bedside** Now Playing layouts.
-- **Synced & Plain Lyrics**: Multi-provider lyrics engine (**LRCLIB** + **Lyrics.ovh**) with automatic scrolling, dimmed surrounding lines, tap-to-seek timestamps, and Room caching.
-- **Offline Downloads**: Individual song and full-playlist downloads for eligible tracks with HTTP Range resume, pause/cancel/retry, storage usage tracking, and offline playback.
-- **Playlists & Import**: Create, rename, pin, reorder, and delete playlists. Import playlists via **CSV**, **M3U/M3U8** files, device audio folders, or public **Spotify / YouTube Music** links.
-- **Interactive Queue & Equalizer**: Drag/move queue reordering, Autoplay recommendations, and hardware `Equalizer` + `BassBoost` bound to the active audio session.
-- **Monthly & Year-End Wrapped**: Animated story slides with dynamic gradients, listening personality, milestones, and shareable PNG story cards (unlocked after 10 unique songs).
-- **Automatic GitHub Releases Updater**: Checks GitHub Releases on launch and manually in Settings, compares semantic versions, downloads APK assets with progress tracking, and respects Android's installation confirmation flow.
-- **Low-End Device Optimization**: Reduced-motion performance mode, bounded Coil artwork caches, stable `LazyColumn`/`LazyRow` keys, and conditional blur.
+- **What's New, Bug Fixes & Improvements**: View live release notes on the [**Latest Stable Release**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest) page.
+- **Download Latest Stable**: [**DOWNLOAD REVEN (REVEN.apk)**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk) automatically resolves to the newest published stable release without mixing prereleases.
+- **Browse Previous Versions**: Open [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/Reven/releases) to inspect older builds, release dates, and individual APK assets.
 
-## Screenshots
+---
 
-> Add your device screenshots to `docs/screenshots/` and reference them here:
-> - `Home Discovery` · `Now Playing & Synced Lyrics` · `Search & Library` · `REVEN Hub & Wrapped`
+## Inside REVEN
 
-## Installation & Direct APK Download
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Home Discovery & Quick Picks</strong><br/>
+      <sub>Clean monochrome editorial feed built around your listening history, Quick Picks 4-row grid, Speed Dial, and Forgotten Favorites.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Now Playing & Synced Lyrics</strong><br/>
+      <sub>Dynamic album-art gradients, Modern / Vinyl / Bedside layouts, Source Switcher, and tap-to-seek lyrics from LRCLIB and Lyrics.ovh.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Library & Seamless Importer</strong><br/>
+      <sub>Filter by All, Local & downloaded, Cached, History, Songs, Playlists, Genres, or Imported playlists with instant sorting and deduplication.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>REVEN Hub & Wrapped</strong><br/>
+      <sub>Local-first listening analytics, Listener ID card, monthly & yearly Wrapped story cards, Equalizer, and Settings.</sub>
+    </td>
+  </tr>
+</table>
 
-- 🚀 **[Direct Download REVEN v8.70.00 APK](https://github.com/aaryaveer405-cmyk/Reven/releases/download/v8.70.00/REVEN-8.70.00-debug.apk)** (Instant direct `.apk` file download)
-- 📦 **[View Release Page on GitHub](https://github.com/aaryaveer405-cmyk/Reven/releases/tag/v8.70.00)**
+> Device captures belong in `docs/screenshots/` once exported from a physical Android device so only real app renders are shown here.
 
-1. Tap the direct download link above on your Android phone.
-2. Confirm the APK download when prompted by your browser.
-3. Tap **Install** when prompted by Android!
+---
+
+## Core Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Music Player (Media3 / ExoPlayer)</strong><br/>
+      <sub>Gapless playback, 0–12s crossfade, smooth fade-in/out on pause & play, lock-screen media controls, floating mini-player, queue reordering, and hardware Equalizer + Bass Boost.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Multi-Platform Music Importing</strong><br/>
+      <sub>Import playlists from Spotify, YouTube Music, Apple Music, Tidal, public playlist links, CSV, and M3U/M3U8, or scan local MP3 / FLAC / AAC / M4A / WAV / OGG / OPUS files cleanly.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Library Management & Search</strong><br/>
+      <sub>Instant Room-backed filtering, sorting (Recent, Title A–Z, Artist), order-preserving duplicate prevention, pinned playlists, and multi-source search across JioSaavn, YouTube Music, Audius, Deezer, and Internet Archive.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Performance Optimization</strong><br/>
+      <sub>Global 60 FPS UI rendering cap across 60Hz/90Hz/120Hz+ panels, automatic device tier tuning (RAM/CPU/Power Saver), bounded Coil artwork caches, and dedicated Lite / Balanced / Performance profiles.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Automatic Update Notifications</strong><br/>
+      <sub>Launch-time GitHub Releases checks using <code>versionCode</code> + <code>versionName</code> comparison, ETag caching, optional vs mandatory prompt support, signing certificate verification, and Android PackageInstaller integration.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Local-First Privacy</strong><br/>
+      <sub>Your Listener ID, playlists, search history, listening stats, and Wrapped summaries stay stored on your device via Room and DataStore with zero ads or tracking.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Installation
+
+1. Download the latest stable APK using [**DOWNLOAD REVEN**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk) (or pick a build from [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/Reven/releases)).
+2. Open the downloaded `REVEN.apk` file on your Android device.
+3. If Android asks for permission, allow installation from your browser or file manager (or from REVEN when updating in-app).
+4. Tap **Install** and confirm via Android's system package installer.
+5. Open **REVEN**, complete quick onboarding or import your playlists, and enjoy.
+
+> **Updating an existing installation:** Android preserves all playlists, listening history, and settings during an update as long as the new APK is signed with the same signing certificate as the installed build. REVEN automatically checks signing compatibility before launching the installer.
+
+---
+
+## All Releases & Version History
+
+Every published version of REVEN — including the latest stable build, previous stable releases, optional prereleases, release dates, changelogs, and downloadable APK assets — is hosted cleanly on GitHub:
+
+- [**View All Releases & Version History**](https://github.com/aaryaveer405-cmyk/Reven/releases)
+- [**Latest Stable Release Notes**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest)
+- [**Direct Latest Stable APK (`REVEN.apk`)**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk)
+
+---
 
 ## Building from Source
 
@@ -63,50 +163,13 @@ cd Reven
 ./gradlew :app:assembleDebug
 ```
 
-The generated APK will be located at:
-`app/build/outputs/apk/debug/app-debug.apk`
+Built APKs are written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Publishing to GitHub & Triggering Automatic APK Builds
+---
 
-1. Push your changes to GitHub:
-   ```bash
-   git push origin main
-   ```
-2. GitHub Actions will automatically build the APK and update the release at:
-   `https://github.com/aaryaveer405-cmyk/Reven/releases/tag/v8.70.00`
+## Documentation & Community
 
-## Tech Stack
-
-- **Language**: Kotlin
-- **UI**: Jetpack Compose + Material 3 (`Plus Jakarta Sans` & `JetBrains Mono`)
-- **Media**: AndroidX Media3 (`ExoPlayer`, `MediaSessionService`, `MediaController`)
-- **Persistence**: Room Database + Jetpack DataStore Preferences
-- **Networking & Images**: OkHttp, Coil
-- **QR Generation**: ZXing Core
-- **CI/CD**: GitHub Actions
-
-## Privacy
-
-REVEN is local-first. Your Listener ID, profile name, playlists, listening history, and Wrapped summaries are stored exclusively on your device. REVEN contains no ads, no analytics trackers, and no cloud user tracking.
-
-## Contributing
-
-Contributions and bug reports are welcome via pull requests and GitHub Issues. Please verify `./gradlew :app:testDebugUnitTest` passes before submitting changes.
-
-## Credits & Third-Party Licences
-
-- [AndroidX Media3](https://developer.android.com/media/media3) — Apache License 2.0
-- [Room & Jetpack Compose](https://developer.android.com/jetpack) — Apache License 2.0
-- [OkHttp](https://square.github.io/okhttp/) & [Coil](https://coil-kt.github.io/coil/) — Apache License 2.0
-- [ZXing](https://github.com/zxing/zxing) — Apache License 2.0
-- [Plus Jakarta Sans](https://fonts.google.com/specimen/Plus+Jakarta+Sans) & [JetBrains Mono](https://www.jetbrains.com/lp/mono/) — SIL Open Font License 1.1
-- Public catalog & lyrics metadata via JioSaavn, YouTube Music mirrors, Audius, Internet Archive, LRCLIB, and Lyrics.ovh.
-
-## Developer
-
-Created by **Aaryaveer** ([@aaryaveer_gargote](https://www.instagram.com/aaryaveer_gargote/)).  
-Voluntary support via UPI: `aaryaveer1@fam`
-
-## Licence
-
-Licensed under the [MIT License](LICENSE).
+- **About REVEN**: Built with Kotlin, Jetpack Compose, Material 3, AndroidX Media3, Room, DataStore Preferences, OkHttp, Coil, and ZXing (`Plus Jakarta Sans` & `JetBrains Mono`).
+- **Contributions**: Pull requests and bug reports are welcome on [GitHub Issues](https://github.com/aaryaveer405-cmyk/Reven/issues). Please ensure unit tests compile and pass before opening a PR.
+- **License**: Released under the [MIT License](LICENSE).
+- **Contact & Support**: Created by **Aaryaveer** ([@aaryaveer_gargote](https://www.instagram.com/aaryaveer_gargote/)). Voluntary developer support via UPI: `aaryaveer1@fam`.

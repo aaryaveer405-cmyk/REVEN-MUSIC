@@ -30,10 +30,19 @@ data class ResolvedAudioStream(
 class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvider {
     override val providerName: String = "YouTube Music"
 
+    private val streamResolutionCache = androidx.collection.LruCache<String, ResolvedAudioStream>(250)
+
+    private val streamClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val probeClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
             .build()
     }
 
@@ -61,6 +70,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         clientNameHeader: String? = null,
         clientVersionHeader: String? = null,
         hostUrl: String = "https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false",
+        client: OkHttpClient = okHttpClient,
     ): JSONObject? = withContext(Dispatchers.IO) {
         val reqBuilder = Request.Builder()
             .url(hostUrl)
@@ -74,7 +84,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         if (clientVersionHeader != null) reqBuilder.header("X-YouTube-Client-Version", clientVersionHeader)
 
         runCatching {
-            okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val raw = resp.body?.string().orEmpty()
                 if (raw.startsWith("{")) JSONObject(raw) else null
@@ -485,6 +495,8 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         val cleanId = videoId.removePrefix("yt_").removePrefix("piped://").trim()
         if (cleanId.isBlank()) return@withContext null
 
+        streamResolutionCache.get(cleanId)?.let { return@withContext it }
+
         // 1. Direct YouTube InnerTube player (ANDROID_VR, IOS, ANDROID_TESTSUITE, TVHTML5)
         val innerTubeClients = listOf(
             Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip"),
@@ -516,6 +528,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
                 endpoint = "player",
                 body = body,
                 userAgent = userAgent,
+                client = streamClient,
             ) ?: continue
 
             val status = playerJson.optJSONObject("playabilityStatus")?.optString("status")
@@ -527,6 +540,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
 
             val picked = pickFromAdaptiveFormats(adaptive, preferredQuality, durationSec * 1000L)
             if (picked != null && picked.url.startsWith("http")) {
+                streamResolutionCache.put(cleanId, picked)
                 return@withContext picked
             }
         }

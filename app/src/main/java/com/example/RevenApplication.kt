@@ -1,9 +1,11 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
 import com.example.data.local.RevenDatabase
 import com.example.data.local.UserPreferencesRepository
@@ -17,15 +19,24 @@ import com.example.data.remote.LocalAudioImporter
 import com.example.data.remote.LrclibLyricsProvider
 import com.example.data.remote.LyricsEngine
 import com.example.data.remote.LyricsOvhProvider
+import com.example.data.remote.MusicProviderImportManager
 import com.example.data.remote.PipedYouTubeProvider
 import com.example.data.remote.PlaylistImporter
 import com.example.data.repository.RevenRepository
+import com.example.domain.model.PlaybackSettings
 import com.example.player.RevenDownloadManager
 import com.example.player.RevenPlayerController
+import com.example.ui.components.clearArtworkAccentCache
+import com.example.ui.performance.DeviceCapabilities
+import com.example.ui.performance.DevicePerformanceMonitor
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
-class AppContainer(application: Application) {
+class AppContainer(private val application: Application) {
+    val deviceCapabilities: DeviceCapabilities by lazy {
+        DevicePerformanceMonitor.inspectCapabilities(application)
+    }
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -83,6 +94,16 @@ class AppContainer(application: Application) {
             context = application,
             okHttpClient = okHttpClient,
             catalogEngine = catalogEngine,
+            deezerProvider = deezerProvider,
+            pipedYouTubeProvider = pipedYouTubeProvider,
+        )
+    }
+
+    val providerImportManager: MusicProviderImportManager by lazy {
+        MusicProviderImportManager(
+            context = application,
+            okHttpClient = okHttpClient,
+            catalogEngine = catalogEngine,
         )
     }
 
@@ -109,7 +130,37 @@ class AppContainer(application: Application) {
         GitHubUpdateService(
             context = application,
             okHttpClient = okHttpClient,
+            preferences = preferences,
         )
+    }
+
+    fun clearImageCache(): Long {
+        val loader = application.imageLoader
+        runCatching { loader.memoryCache?.clear() }
+        clearArtworkAccentCache()
+        val artCacheDir = File(application.cacheDir, "reven_artwork_cache")
+        val bytesBefore = dirSizeBytes(artCacheDir)
+        runCatching { loader.diskCache?.clear() }
+        runCatching { artCacheDir.deleteRecursively() }
+        return bytesBefore
+    }
+
+    fun clearTemporaryCache(): Long {
+        var clearedBytes = 0L
+        val artCacheDir = File(application.cacheDir, "reven_artwork_cache")
+        application.cacheDir.listFiles()?.forEach { child ->
+            if (child.absolutePath != artCacheDir.absolutePath) {
+                clearedBytes += dirSizeBytes(child)
+                runCatching { child.deleteRecursively() }
+            }
+        }
+        return clearedBytes
+    }
+
+    private fun dirSizeBytes(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSizeBytes(it) } ?: 0L
     }
 }
 
@@ -124,21 +175,39 @@ class RevenApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        // Low-end device friendly bounded image cache
+        val perfConfig = DevicePerformanceMonitor.resolveConfig(
+            capabilities = container.deviceCapabilities,
+            settings = PlaybackSettings(),
+        )
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.18)
+                    .maxSizePercent(perfConfig.coilMemoryCachePercent)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("reven_artwork_cache"))
-                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .maxSizeBytes(perfConfig.coilDiskCacheMb * 1024L * 1024L)
                     .build()
             }
-            .crossfade(true)
+            .allowRgb565(perfConfig.useRgb565Decoding)
+            .crossfade(!perfConfig.reducedTransitions)
             .respectCacheHeaders(false)
             .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { imageLoader.memoryCache?.clear() }
+            clearArtworkAccentCache()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { imageLoader.memoryCache?.clear() }
+        clearArtworkAccentCache()
     }
 }

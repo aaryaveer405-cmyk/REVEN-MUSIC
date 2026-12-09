@@ -4,19 +4,31 @@ import android.app.DownloadManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,6 +71,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +87,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.RevenConfig
+import com.example.ui.performance.LocalPerformanceConfig
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
 import com.example.domain.model.UpdateDownloadState
@@ -639,132 +660,443 @@ fun UpdateAvailableDialog(
     release: UpdateReleaseInfo,
     downloadState: UpdateDownloadState,
     onDownloadNow: () -> Unit,
+    onLaunchInstaller: (String) -> Unit,
+    onOpenInstallSettings: () -> Unit,
+    onRefreshInstallPermission: () -> Unit,
     onDismissLater: () -> Unit,
     onResetState: () -> Unit,
 ) {
     val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismissLater,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = "Update available",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp),
-            )
-        },
-        title = {
-            Text(
-                text = "A new version of REVEN is available.",
-                style = MaterialTheme.typography.headlineSmall,
-            )
-        },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    text = "Version ${release.versionName}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = release.releaseNotes.take(600),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(14.dp))
-                when (downloadState) {
-                    is UpdateDownloadState.Downloading -> {
-                        LinearProgressIndicator(
-                            progress = { downloadState.progress },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Downloading APK... ${(downloadState.progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                    is UpdateDownloadState.Downloaded -> {
-                        Text(
-                            text = "Saved to ${downloadState.displayPath}. Open Downloads or tap the downloaded APK to confirm installation in Android.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    is UpdateDownloadState.Failed -> {
-                        Text(
-                            text = downloadState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    UpdateDownloadState.Idle -> Unit
-                }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val perfConfig = LocalPerformanceConfig.current
+    var visible by remember { mutableStateOf(false) }
+    var autoLaunchedUri by remember(release.tagName) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) { visible = true }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(downloadState) {
+        if (downloadState is UpdateDownloadState.ReadyToInstall &&
+            !downloadState.requiresInstallPermission &&
+            autoLaunchedUri != downloadState.contentUriString
+        ) {
+            autoLaunchedUri = downloadState.contentUriString
+            onLaunchInstaller(downloadState.contentUriString)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (!release.isMandatory && downloadState !is UpdateDownloadState.Downloading) {
+                onDismissLater()
             }
         },
-        confirmButton = {
-            when (downloadState) {
-                is UpdateDownloadState.Downloaded -> {
-                    Button(
-                        onClick = {
-                            val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
-                            val fallbackBrowser = Intent(Intent.ACTION_VIEW, Uri.parse(downloadState.releaseUrl))
-                            runCatching { context.startActivity(downloadsIntent) }
-                                .onFailure { runCatching { context.startActivity(fallbackBrowser) } }
-                        },
+        properties = DialogProperties(
+            dismissOnBackPress = !release.isMandatory && downloadState !is UpdateDownloadState.Downloading,
+            dismissOnClickOutside = !release.isMandatory && downloadState !is UpdateDownloadState.Downloading,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = if (perfConfig.reducedTransitions) {
+                fadeIn(tween(110))
+            } else {
+                fadeIn(tween(180)) + scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                )
+            },
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = Color(0xFF121216),
+                tonalElevation = if (perfConfig.enableComplexShadows) 6.dp else 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp)
+                    .widthIn(max = 420.dp)
+                    .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(26.dp))
+                    .testTag("update_dialog"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Open Downloads")
-                    }
-                }
-                is UpdateDownloadState.Failed -> {
-                    Button(onClick = {
-                        onResetState()
-                        onDownloadNow()
-                    }) {
-                        Text("Retry Download")
-                    }
-                }
-                is UpdateDownloadState.Downloading -> {
-                    OutlinedButton(onClick = onDismissLater) { Text("Hide") }
-                }
-                UpdateDownloadState.Idle -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (release.apkDownloadUrl != null) {
-                            Button(
-                                onClick = onDownloadNow,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.testTag("update_download_now"),
-                            ) {
-                                Text("Download Now")
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1E1E25))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = "Update available",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (release.isMandatory) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF2D191B),
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "Required Update",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFFFF8A8A),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
-                        } else {
-                            Button(
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseHtmlUrl)))
-                                    }
+                            Text(
+                                text = "A new Reven update is here!",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = if (release.isMandatory) {
+                                    "Please update to continue using REVEN."
+                                } else {
+                                    "A newer version of Reven is available."
                                 },
-                                modifier = Modifier.testTag("update_open_release"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF9A9AA2),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF1A1A20),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp)),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("Download Now")
+                                Column {
+                                    Text(
+                                        text = "Current version",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF8E8E96),
+                                    )
+                                    Text(
+                                        text = RevenConfig.installedVersionName(),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFFD0D0D8),
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "Latest version",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF8E8E96),
+                                    )
+                                    Text(
+                                        text = release.versionName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                            val sizeLabel = release.apkSizeBytes?.let { bytes ->
+                                val mb = bytes / (1024f * 1024f)
+                                String.format("%.1f MB", mb)
+                            }
+                            val dateLabel = release.publishedAt.take(10).takeIf { it.isNotBlank() }
+                            val metaLine = listOfNotNull(sizeLabel, dateLabel).joinToString(" · ")
+                            if (metaLine.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Signed APK package · $metaLine",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF8E8E96),
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Text(
+                        text = "What's new:",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 170.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            text = release.releaseNotes.take(900),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFC2C2CA),
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    when (downloadState) {
+                        is UpdateDownloadState.Downloading -> {
+                            LinearProgressIndicator(
+                                progress = { downloadState.progress },
+                                color = Color.White,
+                                trackColor = Color(0xFF282830),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(50)),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            val pct = (downloadState.progress * 100).toInt()
+                            val downloadedMb = downloadState.bytesDownloaded / (1024f * 1024f)
+                            val totalMb = downloadState.totalBytes / (1024f * 1024f)
+                            val sizeText = if (downloadState.totalBytes > 0L) {
+                                String.format("%.1f / %.1f MB · %d%%", downloadedMb, totalMb, pct)
+                            } else {
+                                "Downloading update package..."
+                            }
+                            Text(
+                                text = sizeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF9A9AA2),
+                            )
+                        }
+
+                        is UpdateDownloadState.ReadyToInstall -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF191F1A),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(0.6.dp, Color(0xFF4CAF50).copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                            ) {
+                                Text(
+                                    text = if (downloadState.requiresInstallPermission) {
+                                        "Package verified. Allow \"Install unknown apps\" for REVEN in Android Settings to launch the installer cleanly."
+                                    } else {
+                                        "Verified ${downloadState.displayName}. Your playlists, settings, and library will be preserved during the update."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFD8EED9),
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+
+                        is UpdateDownloadState.Failed -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF241618),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(0.6.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                            ) {
+                                Text(
+                                    text = downloadState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFFFB4AB),
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+
+                        UpdateDownloadState.Idle -> Unit
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    when (downloadState) {
+                        is UpdateDownloadState.ReadyToInstall -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!release.isMandatory) {
+                                    TextButton(
+                                        onClick = onDismissLater,
+                                        modifier = Modifier.testTag("update_later"),
+                                    ) {
+                                        Text("Later", color = Color(0xFF9A9AA2))
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        if (downloadState.requiresInstallPermission) {
+                                            onOpenInstallSettings()
+                                        } else {
+                                            onLaunchInstaller(downloadState.contentUriString)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color.Black,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("update_install_now"),
+                                ) {
+                                    Text(
+                                        text = if (downloadState.requiresInstallPermission) {
+                                            "Allow App Installs"
+                                        } else {
+                                            "Install Update"
+                                        },
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+
+                        is UpdateDownloadState.Failed -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val targetUrl = downloadState.fallbackReleaseUrl ?: release.releaseHtmlUrl
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("update_open_release"),
+                                ) {
+                                    Text("Release Page", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (!downloadState.isSignatureMismatch && release.apkDownloadUrl != null) {
+                                    Button(
+                                        onClick = {
+                                            onResetState()
+                                            onDownloadNow()
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color.White,
+                                            contentColor = Color.Black,
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("update_retry_download"),
+                                    ) {
+                                        Text("Retry", fontWeight = FontWeight.SemiBold)
+                                    }
+                                } else if (!release.isMandatory) {
+                                    TextButton(
+                                        onClick = onDismissLater,
+                                        modifier = Modifier.testTag("update_later"),
+                                    ) {
+                                        Text("Later", color = Color(0xFF9A9AA2))
+                                    }
+                                }
+                            }
+                        }
+
+                        is UpdateDownloadState.Downloading -> {
+                            if (!release.isMandatory) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = onDismissLater) {
+                                        Text("Continue in Background", color = Color(0xFF9A9AA2))
+                                    }
+                                }
+                            }
+                        }
+
+                        UpdateDownloadState.Idle -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!release.isMandatory) {
+                                    TextButton(
+                                        onClick = onDismissLater,
+                                        modifier = Modifier.testTag("update_later"),
+                                    ) {
+                                        Text("Later", color = Color(0xFF9A9AA2))
+                                    }
+                                }
+                                if (release.apkDownloadUrl != null) {
+                                    Button(
+                                        onClick = onDownloadNow,
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color.White,
+                                            contentColor = Color.Black,
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("update_download_now"),
+                                    ) {
+                                        Text("Update Now", fontWeight = FontWeight.SemiBold)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.releaseHtmlUrl)))
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color.White,
+                                            contentColor = Color.Black,
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("update_open_release"),
+                                    ) {
+                                        Text("Update Now", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        },
-        dismissButton = {
-            if (downloadState !is UpdateDownloadState.Downloading) {
-                TextButton(
-                    onClick = onDismissLater,
-                    modifier = Modifier.testTag("update_later"),
-                ) {
-                    Text("Later")
-                }
-            }
-        },
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

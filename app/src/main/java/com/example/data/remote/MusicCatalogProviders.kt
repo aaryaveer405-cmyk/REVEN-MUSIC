@@ -9,6 +9,7 @@ import com.example.domain.model.Playlist
 import com.example.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -16,6 +17,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 interface MusicCatalogProvider {
     val providerName: String
@@ -243,6 +245,13 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
 class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvider {
     override val providerName: String = "Internet Archive"
 
+    private val fastArchiveClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
+
     override suspend fun getTrendingTracks(limit: Int): List<Track> =
         searchTracks("cc-music ambient electronic", limit)
 
@@ -255,10 +264,10 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
     override suspend fun searchTracks(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode("mediatype:audio AND ($query)", "UTF-8")
-        val url = "https://archive.org/advancedsearch.php?q=$encoded&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${limit.coerceAtMost(12)}&output=json"
+        val url = "https://archive.org/advancedsearch.php?q=$encoded&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${limit.coerceAtMost(10)}&output=json"
         val req = Request.Builder().url(url).build()
         val identifiers = runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            fastArchiveClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList<Triple<String, String, String>>()
                 val json = JSONObject(resp.body?.string().orEmpty())
                 val docs = json.optJSONObject("response")?.optJSONArray("docs") ?: return@use emptyList()
@@ -274,8 +283,10 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
             }
         }.getOrDefault(emptyList())
 
-        identifiers.take(6).mapNotNull { (identifier, fallbackTitle, creator) ->
-            resolveArchiveTrack(identifier, fallbackTitle, creator)
+        coroutineScope {
+            identifiers.take(6).map { (identifier, fallbackTitle, creator) ->
+                async { resolveArchiveTrack(identifier, fallbackTitle, creator) }
+            }.awaitAll().filterNotNull()
         }
     }
 
@@ -283,7 +294,7 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
         withContext(Dispatchers.IO) {
             val metaReq = Request.Builder().url("https://archive.org/metadata/$identifier").build()
             runCatching {
-                okHttpClient.newCall(metaReq).execute().use { resp ->
+                fastArchiveClient.newCall(metaReq).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val json = JSONObject(resp.body?.string().orEmpty())
                     val files = json.optJSONArray("files") ?: return@use null
@@ -482,17 +493,19 @@ class CatalogEngine(
     private val itunesProvider: ItunesMetadataProvider,
     private val trackDao: TrackDao,
 ) {
+    private val resolvedTrackCache = androidx.collection.LruCache<String, Track>(200)
+
     suspend fun loadHomeFeed(
         topGenres: List<String>,
         topArtists: List<String>,
         likedGenres: List<String> = emptyList(),
     ): HomeFeedData = coroutineScope {
         val trendingSaavnDef = async { jioSaavnProvider.getTrendingTracks(18) }
-        val trendingYtDef = async { pipedYouTubeProvider.getTrendingTracks(16) }
-        val trendingAudiusDef = async { audiusProvider.getTrendingTracks(14) }
+        val trendingYtDef = async { pipedYouTubeProvider.getTrendingTracks(14) }
+        val trendingAudiusDef = async { audiusProvider.getTrendingTracks(12) }
         val trendingDeezerDef = async { deezerProvider.getTrendingTracks(12) }
-        val discoveryDef = async { audiusProvider.getUndergroundOrDiscoveryTracks(14) }
-        val archiveDef = async { archiveProvider.getTrendingTracks(8) }
+        val discoveryDef = async { audiusProvider.getUndergroundOrDiscoveryTracks(12) }
+        val archiveDef = async { archiveProvider.getTrendingTracks(6) }
 
         val effectiveGenres = (topGenres + likedGenres).distinct().take(3)
             .ifEmpty { listOf("Electronic", "Lo-Fi", "Ambient") }
@@ -503,15 +516,27 @@ class CatalogEngine(
             }
         }
 
-        val primaryArtist = topArtists.firstOrNull()
-        val artistQuery = primaryArtist ?: "Arijit Singh"
-        val saavnArtistsDef = async { jioSaavnProvider.searchArtists(artistQuery, 6) }
-        val deezerArtistsDef = async { deezerProvider.searchArtists(artistQuery, 8) }
-        val audiusArtistsDef = async { audiusProvider.searchArtists(artistQuery, 6) }
-        val saavnAlbumsDef = async { jioSaavnProvider.searchAlbums(artistQuery, 8) }
-        val deezerAlbumsDef = async { deezerProvider.searchAlbums(artistQuery, 8) }
+        val primaryArtist = topArtists.firstOrNull()?.takeIf { it.isNotBlank() }
+        val artistsDef = async {
+            if (primaryArtist != null) {
+                (jioSaavnProvider.searchArtists(primaryArtist, 6) +
+                    deezerProvider.searchArtists(primaryArtist, 6) +
+                    audiusProvider.searchArtists(primaryArtist, 4)).distinctBy { it.name.lowercase() }
+            } else {
+                deezerProvider.getTrendingArtists(10)
+            }
+        }
+        val albumsDef = async {
+            if (primaryArtist != null) {
+                (jioSaavnProvider.searchAlbums(primaryArtist, 6) +
+                    deezerProvider.searchAlbums(primaryArtist, 6))
+                    .ifEmpty { itunesProvider.searchAlbums(primaryArtist, 6) }
+            } else {
+                deezerProvider.getTrendingAlbums(10)
+            }
+        }
 
-        // Personalized "Because You Listen to X" using related artists + genre blending
+        // Personalized "Because You Listen to X" strictly only when user has genuine listening history
         val becauseDef = async {
             if (primaryArtist == null) {
                 emptyList()
@@ -539,10 +564,8 @@ class CatalogEngine(
         val deezerTrending = trendingDeezerDef.await()
         val discovery = discoveryDef.await()
         val archiveGems = archiveDef.await()
-        val artists = (saavnArtistsDef.await() + deezerArtistsDef.await() + audiusArtistsDef.await())
-            .distinctBy { it.name.lowercase() }
-        val albums = (saavnAlbumsDef.await() + deezerAlbumsDef.await())
-            .ifEmpty { itunesProvider.searchAlbums(artistQuery, 8) }
+        val artists = artistsDef.await()
+        val albums = albumsDef.await()
         val moodMap = moodDeferreds.mapValues { it.value.await() }.filterValues { it.isNotEmpty() }
         val becauseTracks = becauseDef.await()
 
@@ -646,13 +669,20 @@ class CatalogEngine(
         forceReSearch: Boolean = false,
     ): Track {
         if (!track.localFilePath.isNullOrBlank()) return track
+        val cacheKey = "${track.id}_${quality.name}"
+        if (!forceReSearch) {
+            resolvedTrackCache.get(cacheKey)?.let { return it }
+        }
         if (!forceReSearch && !isShortPreviewOrPlaceholder(track)) {
             if (track.sourceProvider == jioSaavnProvider.providerName && track.streamUrl.startsWith("http")) {
                 val adjusted = JioSaavnProvider.adjustSaavnBitrateSuffix(track.streamUrl, quality)
                 if (adjusted != track.streamUrl) {
-                    return track.copy(streamUrl = adjusted, downloadUrl = adjusted)
+                    val out = track.copy(streamUrl = adjusted, downloadUrl = adjusted)
+                    resolvedTrackCache.put(cacheKey, out)
+                    return out
                 }
             }
+            resolvedTrackCache.put(cacheKey, track)
             return track
         }
 
@@ -666,7 +696,7 @@ class CatalogEngine(
                     durationMs = resolvedSaavn.durationMs.takeIf { it > 45_000L } ?: track.durationMs,
                     isDownloadable = true,
                 )
-                cacheTracks(listOf(resolved))
+                resolvedTrackCache.put(cacheKey, resolved)
                 return resolved
             }
         }
@@ -682,7 +712,7 @@ class CatalogEngine(
                     durationMs = resolvedStream.durationMs.takeIf { it > 45_000L } ?: track.durationMs,
                     isDownloadable = true,
                 )
-                cacheTracks(listOf(resolved))
+                resolvedTrackCache.put(cacheKey, resolved)
                 return resolved
             }
         }
@@ -699,12 +729,13 @@ class CatalogEngine(
                 isDownloadable = true,
                 sourceProvider = if (track.sourceProvider.contains("Preview", true)) "JioSaavn" else track.sourceProvider,
             )
-            cacheTracks(listOf(upgraded))
+            resolvedTrackCache.put(cacheKey, upgraded)
             return upgraded
         }
 
-        val ytCandidates = pipedYouTubeProvider.searchTracks(query, 6)
+        val ytCandidates = pipedYouTubeProvider.searchTracks(query, 3)
             .filter { it.durationMs > 45_000L || it.durationMs == 0L }
+            .take(3)
         for (candidate in ytCandidates) {
             val vid = candidate.streamUrl.removePrefix("piped://")
             val resolvedStream = pipedYouTubeProvider.resolveAudioStream(vid, quality)
@@ -719,12 +750,12 @@ class CatalogEngine(
                     videoUrl = candidate.videoUrl,
                     sourceProvider = "YouTube Music",
                 )
-                cacheTracks(listOf(upgraded))
+                resolvedTrackCache.put(cacheKey, upgraded)
                 return upgraded
             }
         }
 
-        val audiusFull = audiusProvider.searchTracks(query, 5)
+        val audiusFull = audiusProvider.searchTracks(query, 3)
             .firstOrNull { it.durationMs > 45_000L && it.streamUrl.startsWith("http") }
         if (audiusFull != null) {
             val upgraded = track.copy(
@@ -734,11 +765,11 @@ class CatalogEngine(
                 artworkUrl = track.artworkUrl.ifBlank { audiusFull.artworkUrl },
                 sourceProvider = audiusFull.sourceProvider,
             )
-            cacheTracks(listOf(upgraded))
+            resolvedTrackCache.put(cacheKey, upgraded)
             return upgraded
         }
 
-        val archiveFull = archiveProvider.searchTracks(query, 3)
+        val archiveFull = archiveProvider.searchTracks(query, 2)
             .firstOrNull { it.durationMs > 45_000L && it.streamUrl.startsWith("http") }
         if (archiveFull != null) {
             val upgraded = track.copy(
@@ -748,7 +779,7 @@ class CatalogEngine(
                 artworkUrl = track.artworkUrl.ifBlank { archiveFull.artworkUrl },
                 sourceProvider = archiveFull.sourceProvider,
             )
-            cacheTracks(listOf(upgraded))
+            resolvedTrackCache.put(cacheKey, upgraded)
             return upgraded
         }
 
@@ -768,13 +799,15 @@ class CatalogEngine(
         return track
     }
 
-    suspend fun getSuggestions(query: String): List<String> = coroutineScope {
+    suspend fun getSuggestions(query: String, localHints: List<String> = emptyList()): List<String> = coroutineScope {
+        if (query.trim().length < 2) return@coroutineScope emptyList()
         val ytSug = async { pipedYouTubeProvider.getYouTubeSuggestions(query) }
         val deezerSug = async { deezerProvider.getSuggestions(query) }
         val saavnSug = async {
             jioSaavnProvider.searchTracks(query, 4).flatMap { listOf(it.title, it.artist) }
         }
-        (ytSug.await() + saavnSug.await() + deezerSug.await()).distinct().take(8)
+        val combinedCandidates = localHints + ytSug.await() + saavnSug.await() + deezerSug.await()
+        rankAndFilterSuggestions(query = query, candidates = combinedCandidates, limit = 8)
     }
 
     suspend fun getRecommendationsForTrack(track: Track, limit: Int = 10): List<Track> = coroutineScope {
@@ -874,4 +907,46 @@ class CatalogEngine(
         val albums: List<Album>,
         val playlists: List<Playlist>,
     )
+
+    companion object {
+        /**
+         * Strictly filters out unrelated/garbage suggestions and ranks matches by query relevance:
+         * 1. Exact match
+         * 2. Prefix match
+         * 3. Full-query substring match
+         * 4. Multi-token match where all meaningful query tokens appear
+         */
+        fun rankAndFilterSuggestions(
+            query: String,
+            candidates: List<String>,
+            limit: Int = 8,
+        ): List<String> {
+            val normQ = query.trim().lowercase().replace(Regex("\\s+"), " ")
+            if (normQ.length < 2) return emptyList()
+            val tokens = normQ.split(" ").filter { it.isNotBlank() }
+            if (tokens.isEmpty()) return emptyList()
+
+            return candidates
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+                .mapNotNull { candidate ->
+                    val lc = candidate.lowercase()
+                    val score = when {
+                        lc == normQ -> 1000
+                        lc.startsWith(normQ) -> 700
+                        lc.contains(normQ) -> 500
+                        tokens.all { tok -> lc.contains(tok) } -> 350
+                        tokens.size == 1 && tokens[0].length >= 3 && lc.split(Regex("[^a-z0-9]+")).any { it.startsWith(tokens[0]) } -> 300
+                        else -> return@mapNotNull null
+                    }
+                    candidate to (score - candidate.length.coerceAtMost(80))
+                }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .take(limit)
+                .toList()
+        }
+    }
 }

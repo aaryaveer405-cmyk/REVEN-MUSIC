@@ -8,7 +8,10 @@ import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Track
 
-@Entity(tableName = "tracks")
+@Entity(
+    tableName = "tracks",
+    indices = [Index("isLiked"), Index("localFilePath"), Index("updatedAtMs")],
+)
 data class TrackEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -79,7 +82,10 @@ fun Track.toEntity(existingLiked: Boolean = isLiked, existingLikedAt: Long = 0L,
     )
 }
 
-@Entity(tableName = "playlists")
+@Entity(
+    tableName = "playlists",
+    indices = [Index("isImported"), Index("createdAtMs")],
+)
 data class PlaylistEntity(
     @PrimaryKey val id: String,
     val name: String,
@@ -127,7 +133,10 @@ data class SearchHistoryEntity(
     val timestampMs: Long,
 )
 
-@Entity(tableName = "downloads")
+@Entity(
+    tableName = "downloads",
+    indices = [Index("status"), Index("updatedAtMs")],
+)
 data class DownloadEntity(
     @PrimaryKey val trackId: String,
     val title: String,

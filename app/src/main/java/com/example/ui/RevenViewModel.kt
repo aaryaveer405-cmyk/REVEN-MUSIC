@@ -1,13 +1,18 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.RevenApplication
 import com.example.data.local.ListeningEventEntity
 import com.example.data.remote.HomeFeedData
+import com.example.data.remote.ImportProvider
 import com.example.data.remote.PlaylistImportResult
+import com.example.data.remote.ProviderAuthCallbackResult
+import com.example.data.remote.ProviderAuthLaunch
+import com.example.data.remote.ProviderSessionState
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.DownloadItem
@@ -22,6 +27,9 @@ import com.example.domain.model.UpdateDownloadState
 import com.example.domain.model.UpdateReleaseInfo
 import com.example.domain.model.UserProfile
 import com.example.domain.model.WrappedSummary
+import com.example.ui.performance.DeviceCapabilities
+import com.example.ui.performance.DevicePerformanceMonitor
+import com.example.ui.performance.ResolvedPerformanceConfig
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,14 +38,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class ImportUiState(
     val isImporting: Boolean = false,
+    val providerName: String = "",
+    val playlistName: String = "",
+    val processed: Int = 0,
+    val total: Int = 0,
+    val importedCount: Int = 0,
+    val skippedDuplicates: Int = 0,
+    val failedCount: Int = 0,
     val statusMessage: String? = null,
     val isError: Boolean = false,
+    val canRetry: Boolean = false,
     val importedPlaylistId: String? = null,
 )
 
@@ -57,16 +74,35 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val catalogEngine = container.catalogEngine
     private val lyricsEngine = container.lyricsEngine
     private val playlistImporter = container.playlistImporter
+    private val providerImportManager = container.providerImportManager
     private val downloadManager = container.downloadManager
     private val playerController = container.playerController
     private val updateService = container.updateService
     private val localAudioImporter = container.localAudioImporter
 
     val userProfile: StateFlow<UserProfile> = preferences.userProfile
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserProfile())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            UserProfile(onboardingCompleted = preferences.isOnboardingDoneSync())
+        )
+
+    fun isOnboardingCompleted(): Boolean = preferences.isOnboardingDoneSync() || userProfile.value.onboardingCompleted
 
     val playbackSettings: StateFlow<PlaybackSettings> = preferences.playbackSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlaybackSettings())
+
+    val deviceCapabilities: DeviceCapabilities = container.deviceCapabilities
+
+    val performanceConfig: StateFlow<ResolvedPerformanceConfig> = playbackSettings
+        .map { settings ->
+            DevicePerformanceMonitor.resolveConfig(deviceCapabilities, settings)
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            DevicePerformanceMonitor.resolveConfig(deviceCapabilities, PlaybackSettings()),
+        )
 
     val playbackState: StateFlow<PlaybackUiState> = playerController.uiState
 
@@ -135,6 +171,11 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val _importState = MutableStateFlow(ImportUiState())
     val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
 
+    val providerSessions: StateFlow<Map<ImportProvider, ProviderSessionState>> = providerImportManager.sessions
+
+    private val _isMiniPlayerDismissed = MutableStateFlow(false)
+    val isMiniPlayerDismissed: StateFlow<Boolean> = _isMiniPlayerDismissed.asStateFlow()
+
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
@@ -160,6 +201,9 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
 
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
+    private var importJob: Job? = null
+    private var localScanJob: Job? = null
+    private var lastImportRetryAction: (() -> Unit)? = null
     private var lastLoadedLyricsTrackId: String? = null
 
     init {
@@ -193,6 +237,16 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             delay(1200L)
             checkForUpdates(manual = false)
         }
+
+        // Auto-refresh local device library when audio permission is already granted
+        localAudioImporter.registerMediaObserver {
+            scanLocalMusicFromMediaStore(silent = true)
+        }
+    }
+
+    override fun onCleared() {
+        localAudioImporter.unregisterMediaObserver()
+        super.onCleared()
     }
 
     fun loadHomeFeed(force: Boolean = true) {
@@ -243,7 +297,12 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferences.completeOnboarding() }
     }
 
-    // Search
+    // Search (local library + remote catalogs)
+    private fun currentLocalLibraryTracks(): List<Track> {
+        return (likedTracks.value + downloadedTracks.value + playlists.value.flatMap { it.tracks })
+            .distinctBy { it.id }
+    }
+
     fun onSearchQueryChange(newQuery: String) {
         _searchState.update { it.copy(query = newQuery, errorMessage = null) }
         suggestionJob?.cancel()
@@ -251,9 +310,16 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             _searchState.update { it.copy(suggestions = emptyList()) }
             return
         }
+        val localHints = buildList {
+            playlists.value.forEach { add(it.name) }
+            currentLocalLibraryTracks().forEach {
+                add(it.title)
+                add(it.artist)
+            }
+        }
         suggestionJob = viewModelScope.launch {
-            delay(240L)
-            val sug = runCatching { catalogEngine.getSuggestions(newQuery) }.getOrDefault(emptyList())
+            delay(200L)
+            val sug = runCatching { catalogEngine.getSuggestions(newQuery, localHints) }.getOrDefault(emptyList())
             _searchState.update { it.copy(suggestions = sug) }
         }
     }
@@ -261,24 +327,49 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     fun submitSearch(queryOverride: String? = null) {
         val q = (queryOverride ?: _searchState.value.query).trim()
         if (q.isBlank()) return
-        _searchState.update { it.copy(query = q, isSearching = true, suggestions = emptyList(), errorMessage = null) }
+        val qLower = q.lowercase()
+        val localSongs = currentLocalLibraryTracks().filter {
+            it.title.lowercase().contains(qLower) ||
+                it.artist.lowercase().contains(qLower) ||
+                it.album.lowercase().contains(qLower)
+        }
+        val localPlaylists = playlists.value.filter {
+            it.name.lowercase().contains(qLower) ||
+                it.description.lowercase().contains(qLower)
+        }
+        _searchState.update {
+            it.copy(
+                query = q,
+                isSearching = true,
+                suggestions = emptyList(),
+                songs = localSongs,
+                playlists = localPlaylists,
+                errorMessage = null,
+            )
+        }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             repository.saveSearchQuery(q)
             val bundle = runCatching { catalogEngine.searchAll(q) }.getOrNull()
             if (bundle == null) {
-                _searchState.update {
-                    it.copy(isSearching = false, errorMessage = "Unable to search right now. Check your connection.")
-                }
-            } else {
+                val hasLocal = localSongs.isNotEmpty() || localPlaylists.isNotEmpty()
                 _searchState.update {
                     it.copy(
                         isSearching = false,
-                        songs = bundle.tracks,
+                        errorMessage = if (hasLocal) null else "Unable to search right now. Check your connection.",
+                    )
+                }
+            } else {
+                val mergedSongs = (localSongs + bundle.tracks).distinctBy { it.id }
+                val mergedPlaylists = (localPlaylists + bundle.playlists).distinctBy { it.id }
+                _searchState.update {
+                    it.copy(
+                        isSearching = false,
+                        songs = mergedSongs,
                         artists = bundle.artists,
                         albums = bundle.albums,
-                        playlists = bundle.playlists,
-                        errorMessage = if (bundle.tracks.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty()) {
+                        playlists = mergedPlaylists,
+                        errorMessage = if (mergedSongs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty() && mergedPlaylists.isEmpty()) {
                             "No results found for \"$q\"."
                         } else null,
                     )
@@ -295,12 +386,22 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.clearSearchHistory() }
     }
 
-    // Playback controls
+    // Playback controls & 3-state Mini-Player
+    fun dismissMiniPlayer() {
+        _isMiniPlayerDismissed.value = true
+    }
+
+    fun showMiniPlayer() {
+        _isMiniPlayerDismissed.value = false
+    }
+
     fun playTrackNow(track: Track, contextQueue: List<Track> = emptyList()) {
+        _isMiniPlayerDismissed.value = false
         playerController.playTrackNow(track, contextQueue)
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
+        _isMiniPlayerDismissed.value = false
         playerController.playQueue(tracks, startIndex, shuffle)
     }
 
@@ -323,7 +424,10 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
 
     fun moveQueueItem(from: Int, to: Int) = playerController.moveQueueItem(from, to)
     fun removeQueueItem(index: Int) = playerController.removeQueueItem(index)
-    fun clearQueue() = playerController.clearQueue()
+    fun clearQueue() {
+        _isMiniPlayerDismissed.value = false
+        playerController.clearQueue()
+    }
     fun jumpToQueueIndex(index: Int) = playerController.jumpToQueueIndex(index)
     fun dismissPlayerError() = playerController.dismissError()
 
@@ -416,30 +520,206 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Playlist Import
-    fun importPlaylistFromLink(url: String) {
+    // Unified Multi-Provider OAuth / MusicKit & Playlist Import (Spotify, Apple Music, YouTube Music, Tidal)
+    fun clearProviderError(provider: ImportProvider) = providerImportManager.clearError(provider)
+
+    fun beginProviderAuth(provider: ImportProvider): ProviderAuthLaunch =
+        providerImportManager.beginSignIn(provider)
+
+    fun completeAppleMusicAuth(musicUserToken: String) {
         viewModelScope.launch {
-            _importState.value = ImportUiState(isImporting = true)
-            when (val res = playlistImporter.importFromLink(url)) {
-                is PlaylistImportResult.Success -> {
-                    val plId = repository.createPlaylist(
-                        name = res.data.title,
-                        description = "Imported via ${res.data.sourceLabel}",
-                        initialTracks = res.data.resolvedTracks,
+            when (val res = providerImportManager.completeAppleMusicAuthorization(musicUserToken)) {
+                is ProviderAuthCallbackResult.Authenticated -> showMessage("Connected to Apple Music")
+                is ProviderAuthCallbackResult.Cancelled -> showMessage(res.reason)
+                is ProviderAuthCallbackResult.Error -> showMessage(res.message)
+            }
+        }
+    }
+
+    fun reportAppleMusicError(message: String, cancelled: Boolean) {
+        providerImportManager.reportAppleMusicErrorOrCancel(message, cancelled)
+    }
+
+    fun handleOAuthCallback(uri: Uri) {
+        viewModelScope.launch {
+            when (val res = providerImportManager.handleOAuthCallback(uri)) {
+                is ProviderAuthCallbackResult.Authenticated -> {
+                    val who = res.displayName?.let { " as $it" } ?: ""
+                    showMessage("Connected to ${res.provider.displayName}$who")
+                }
+                is ProviderAuthCallbackResult.Cancelled -> showMessage(res.reason)
+                is ProviderAuthCallbackResult.Error -> showMessage(res.message)
+            }
+        }
+    }
+
+    fun refreshProviderPlaylists(provider: ImportProvider) {
+        viewModelScope.launch { providerImportManager.refreshPlaylists(provider) }
+    }
+
+    fun disconnectProvider(provider: ImportProvider) {
+        providerImportManager.disconnect(provider)
+        showMessage("Disconnected from ${provider.displayName}")
+    }
+
+    fun importSelectedProviderPlaylists(provider: ImportProvider, selectedIds: Set<String>) {
+        if (selectedIds.isEmpty()) return
+        val available = providerSessions.value[provider]?.playlists.orEmpty().filter { it.id in selectedIds }
+        if (available.isEmpty()) return
+
+        lastImportRetryAction = { importSelectedProviderPlaylists(provider, selectedIds) }
+        importJob?.cancel()
+        importJob = viewModelScope.launch {
+            var totalAdded = 0
+            var totalSkipped = 0
+            var totalFailed = 0
+            var lastPlaylistId: String? = null
+
+            for (summary in available) {
+                _importState.value = ImportUiState(
+                    isImporting = true,
+                    providerName = provider.displayName,
+                    playlistName = summary.name,
+                    processed = 0,
+                    total = summary.trackCount.coerceAtLeast(1),
+                )
+                val rawTracks = providerImportManager.fetchTracksForPlaylist(provider, summary.id)
+                if (rawTracks.isEmpty()) {
+                    continue
+                }
+                val resolved = providerImportManager.resolveTracksForImport(rawTracks) { done, total ->
+                    _importState.update {
+                        it.copy(
+                            isImporting = true,
+                            providerName = provider.displayName,
+                            playlistName = summary.name,
+                            processed = done,
+                            total = total,
+                        )
+                    }
+                }
+                totalFailed += resolved.failedQueries.size
+                if (resolved.resolvedTracks.isEmpty()) continue
+
+                val existingPlaylist = playlists.value.firstOrNull {
+                    it.name.equals(summary.name, ignoreCase = true) && it.importSource == provider.displayName
+                }
+                if (existingPlaylist != null) {
+                    val added = repository.addTracksToPlaylist(existingPlaylist.id, resolved.resolvedTracks)
+                    totalAdded += added
+                    totalSkipped += (resolved.resolvedTracks.size - added).coerceAtLeast(0)
+                    lastPlaylistId = existingPlaylist.id
+                } else {
+                    val createdId = repository.createPlaylist(
+                        name = summary.name,
+                        description = if (summary.ownerName.isNotBlank()) {
+                            "Imported from ${provider.displayName} (${summary.ownerName})"
+                        } else {
+                            "Imported from ${provider.displayName}"
+                        },
+                        artworkUrl = summary.artworkUrl,
+                        initialTracks = resolved.resolvedTracks,
                         isImported = true,
-                        importSource = res.data.sourceLabel,
+                        importSource = provider.displayName,
                     )
+                    totalAdded += resolved.resolvedTracks.size
+                    lastPlaylistId = createdId
+                }
+            }
+
+            if (totalAdded == 0 && totalSkipped == 0) {
+                _importState.value = ImportUiState(
+                    isImporting = false,
+                    providerName = provider.displayName,
+                    isError = true,
+                    canRetry = true,
+                    statusMessage = "No playable tracks could be matched from the selected ${provider.displayName} collection(s).",
+                )
+            } else {
+                lastImportRetryAction = null
+                val summaryMsg = buildString {
+                    append("Imported $totalAdded track${if (totalAdded == 1) "" else "s"} from ${provider.displayName}")
+                    if (totalSkipped > 0) append(" ($totalSkipped duplicate${if (totalSkipped == 1) "" else "s"} skipped)")
+                    if (totalFailed > 0) append(" · $totalFailed unavailable")
+                }
+                _importState.value = ImportUiState(
+                    isImporting = false,
+                    providerName = provider.displayName,
+                    importedCount = totalAdded,
+                    skippedDuplicates = totalSkipped,
+                    failedCount = totalFailed,
+                    statusMessage = summaryMsg,
+                    importedPlaylistId = lastPlaylistId,
+                )
+                showMessage(summaryMsg)
+            }
+        }
+    }
+
+    // Playlist Import (Public Links & CSV/M3U)
+    fun importPlaylistFromLink(url: String) {
+        lastImportRetryAction = { importPlaylistFromLink(url) }
+        importJob?.cancel()
+        importJob = viewModelScope.launch {
+            _importState.value = ImportUiState(
+                isImporting = true,
+                providerName = "Playlist Link",
+                playlistName = url,
+            )
+            val res = playlistImporter.importFromLink(url) { processed, total ->
+                _importState.update {
+                    it.copy(isImporting = true, processed = processed, total = total)
+                }
+            }
+            when (res) {
+                is PlaylistImportResult.Success -> {
+                    lastImportRetryAction = null
+                    val existingPl = playlists.value.firstOrNull {
+                        it.name.equals(res.data.title, ignoreCase = true) &&
+                            it.importSource == res.data.sourceLabel
+                    }
+                    val plId: String
+                    val addedCount: Int
+                    val skippedCount: Int
+                    if (existingPl != null) {
+                        plId = existingPl.id
+                        addedCount = repository.addTracksToPlaylist(plId, res.data.resolvedTracks)
+                        skippedCount = (res.data.resolvedTracks.size - addedCount).coerceAtLeast(0)
+                    } else {
+                        plId = repository.createPlaylist(
+                            name = res.data.title,
+                            description = "Imported via ${res.data.sourceLabel}",
+                            artworkUrl = res.data.artworkUrl,
+                            initialTracks = res.data.resolvedTracks,
+                            isImported = true,
+                            importSource = res.data.sourceLabel,
+                        )
+                        addedCount = res.data.resolvedTracks.size
+                        skippedCount = 0
+                    }
+                    val msg = buildString {
+                        append("Imported \"${res.data.title}\" ($addedCount tracks)")
+                        if (skippedCount > 0) append(" · $skippedCount duplicates skipped")
+                    }
                     _importState.value = ImportUiState(
                         isImporting = false,
-                        statusMessage = "Imported \"${res.data.title}\" (${res.data.resolvedTracks.size} tracks).",
+                        providerName = res.data.sourceLabel,
+                        playlistName = res.data.title,
+                        importedCount = addedCount,
+                        skippedDuplicates = skippedCount,
+                        failedCount = res.data.unresolvedQueries.size,
+                        statusMessage = msg,
                         importedPlaylistId = plId,
                     )
+                    showMessage(msg)
                 }
                 is PlaylistImportResult.Error -> {
                     _importState.value = ImportUiState(
                         isImporting = false,
+                        providerName = "Playlist Link",
                         statusMessage = res.message,
                         isError = true,
+                        canRetry = true,
                     )
                 }
             }
@@ -447,64 +727,222 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importPlaylistFromFile(uri: Uri) {
-        viewModelScope.launch {
-            _importState.value = ImportUiState(isImporting = true)
-            when (val res = playlistImporter.importFromFileUri(uri)) {
+        lastImportRetryAction = { importPlaylistFromFile(uri) }
+        importJob?.cancel()
+        importJob = viewModelScope.launch {
+            _importState.value = ImportUiState(
+                isImporting = true,
+                providerName = "Playlist File",
+            )
+            val res = playlistImporter.importFromFileUri(uri) { processed, total ->
+                _importState.update {
+                    it.copy(isImporting = true, processed = processed, total = total)
+                }
+            }
+            when (res) {
                 is PlaylistImportResult.Success -> {
-                    val plId = repository.createPlaylist(
-                        name = res.data.title,
-                        description = "Imported via ${res.data.sourceLabel}",
-                        initialTracks = res.data.resolvedTracks,
-                        isImported = true,
-                        importSource = res.data.sourceLabel,
-                    )
+                    lastImportRetryAction = null
+                    val existingPl = playlists.value.firstOrNull {
+                        it.name.equals(res.data.title, ignoreCase = true) &&
+                            it.importSource == res.data.sourceLabel
+                    }
+                    val plId: String
+                    val addedCount: Int
+                    val skippedCount: Int
+                    if (existingPl != null) {
+                        plId = existingPl.id
+                        addedCount = repository.addTracksToPlaylist(plId, res.data.resolvedTracks)
+                        skippedCount = (res.data.resolvedTracks.size - addedCount).coerceAtLeast(0)
+                    } else {
+                        plId = repository.createPlaylist(
+                            name = res.data.title,
+                            description = "Imported via ${res.data.sourceLabel}",
+                            artworkUrl = res.data.artworkUrl,
+                            initialTracks = res.data.resolvedTracks,
+                            isImported = true,
+                            importSource = res.data.sourceLabel,
+                        )
+                        addedCount = res.data.resolvedTracks.size
+                        skippedCount = 0
+                    }
+                    val msg = buildString {
+                        append("Imported \"${res.data.title}\" ($addedCount tracks)")
+                        if (skippedCount > 0) append(" · $skippedCount duplicates skipped")
+                    }
                     _importState.value = ImportUiState(
                         isImporting = false,
-                        statusMessage = "Imported \"${res.data.title}\" (${res.data.resolvedTracks.size} tracks).",
+                        providerName = res.data.sourceLabel,
+                        playlistName = res.data.title,
+                        importedCount = addedCount,
+                        skippedDuplicates = skippedCount,
+                        failedCount = res.data.unresolvedQueries.size,
+                        statusMessage = msg,
                         importedPlaylistId = plId,
                     )
+                    showMessage(msg)
                 }
                 is PlaylistImportResult.Error -> {
                     _importState.value = ImportUiState(
                         isImporting = false,
+                        providerName = "Playlist File",
                         statusMessage = res.message,
                         isError = true,
+                        canRetry = true,
                     )
                 }
             }
         }
     }
 
+    fun retryLastImport() {
+        lastImportRetryAction?.invoke()
+    }
+
     fun clearImportState() {
         _importState.value = ImportUiState()
+        lastImportRetryAction = null
     }
 
     fun importLocalAudioFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
+            _importState.value = ImportUiState(
+                isImporting = true,
+                providerName = "Local Device",
+                playlistName = "Device Audio",
+            )
             val imported = runCatching { localAudioImporter.importLocalAudioUris(uris) }.getOrDefault(emptyList())
-            if (imported.isEmpty()) {
-                showMessage("Could not read selected audio files.")
-                return@launch
-            }
-            imported.forEach { repository.ensureTrackSaved(it) }
-            val existingDevicePl = playlists.value.firstOrNull { it.name == "Device Audio" }
-            if (existingDevicePl != null) {
-                imported.forEach { track ->
-                    if (existingDevicePl.tracks.none { it.id == track.id }) {
-                        repository.addTrackToPlaylist(existingDevicePl.id, track)
-                    }
-                }
-            } else {
-                repository.createPlaylist(
-                    name = "Device Audio",
-                    description = "Local files added via Storage Access Framework",
-                    initialTracks = imported,
-                    isImported = true,
-                    importSource = "Local Device",
+            saveLocalTracksCollection(
+                imported = imported,
+                playlistName = "Device Audio",
+                description = "Local files added via Storage Access Framework",
+                emptyErrorMessage = "Could not read selected audio files.",
+                silent = false,
+            )
+        }
+    }
+
+    fun importLocalAudioFolder(treeUri: Uri) {
+        localScanJob?.cancel()
+        localScanJob = viewModelScope.launch {
+            _importState.value = ImportUiState(
+                isImporting = true,
+                providerName = "Local Device",
+                playlistName = "Local Folder",
+            )
+            val imported = runCatching { localAudioImporter.scanFolderTreeUri(treeUri) }.getOrDefault(emptyList())
+            saveLocalTracksCollection(
+                imported = imported,
+                playlistName = "Device Audio",
+                description = "Local audio scanned from device folder",
+                emptyErrorMessage = "No supported audio files (MP3, FLAC, AAC, M4A, WAV, OGG, OPUS) found in that folder.",
+                silent = false,
+            )
+        }
+    }
+
+    fun scanLocalMusicFromMediaStore(silent: Boolean = false) {
+        localScanJob?.cancel()
+        localScanJob = viewModelScope.launch {
+            if (!silent) {
+                _importState.value = ImportUiState(
+                    isImporting = true,
+                    providerName = "Local Device",
+                    playlistName = "Device Audio",
                 )
             }
-            showMessage("Added ${imported.size} local track${if (imported.size == 1) "" else "s"} to Device Audio")
+            localAudioImporter.registerMediaObserver {
+                scanLocalMusicFromMediaStore(silent = true)
+            }
+            val imported = runCatching { localAudioImporter.scanDeviceMediaStore() }.getOrDefault(emptyList())
+            saveLocalTracksCollection(
+                imported = imported,
+                playlistName = "Device Audio",
+                description = "Local music scanned from your device storage",
+                emptyErrorMessage = "No music files found on device storage yet. Try choosing a folder or audio files.",
+                silent = silent,
+            )
+        }
+    }
+
+    private suspend fun saveLocalTracksCollection(
+        imported: List<Track>,
+        playlistName: String,
+        description: String,
+        emptyErrorMessage: String,
+        silent: Boolean,
+    ) {
+        if (imported.isEmpty()) {
+            if (!silent) {
+                _importState.value = ImportUiState(
+                    isImporting = false,
+                    providerName = "Local Device",
+                    isError = true,
+                    statusMessage = emptyErrorMessage,
+                )
+                showMessage(emptyErrorMessage)
+            }
+            return
+        }
+        imported.forEach { repository.ensureTrackSaved(it) }
+        val existingDevicePl = playlists.value.firstOrNull { it.name.equals(playlistName, ignoreCase = true) }
+        val plId: String
+        val addedCount: Int
+        val skipped: Int
+        if (existingDevicePl != null) {
+            plId = existingDevicePl.id
+            addedCount = repository.addTracksToPlaylist(existingDevicePl.id, imported)
+            skipped = (imported.size - addedCount).coerceAtLeast(0)
+        } else {
+            plId = repository.createPlaylist(
+                name = playlistName,
+                description = description,
+                initialTracks = imported,
+                isImported = true,
+                importSource = "Local Device",
+            )
+            addedCount = imported.size
+            skipped = 0
+        }
+        if (!silent) {
+            val msg = buildString {
+                if (addedCount > 0) {
+                    append("Added $addedCount local track${if (addedCount == 1) "" else "s"} to $playlistName")
+                } else {
+                    append("All $skipped local tracks are already in $playlistName")
+                }
+                if (addedCount > 0 && skipped > 0) append(" · $skipped duplicate${if (skipped == 1) "" else "s"} skipped")
+            }
+            _importState.value = ImportUiState(
+                isImporting = false,
+                providerName = "Local Device",
+                playlistName = playlistName,
+                importedCount = addedCount,
+                skippedDuplicates = skipped,
+                statusMessage = msg,
+                importedPlaylistId = plId,
+            )
+            showMessage(msg)
+        }
+    }
+
+    fun clearImageCache() {
+        viewModelScope.launch {
+            val cleared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                container.clearImageCache()
+            }
+            val mb = String.format(java.util.Locale.US, "%.1f MB", cleared / (1024f * 1024f))
+            showMessage("Image cache cleared ($mb freed)")
+        }
+    }
+
+    fun clearTemporaryCache() {
+        viewModelScope.launch {
+            val cleared = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                container.clearTemporaryCache()
+            }
+            val mb = String.format(java.util.Locale.US, "%.1f MB", cleared / (1024f * 1024f))
+            showMessage("Temporary cache cleared ($mb freed)")
         }
     }
 
@@ -627,28 +1065,44 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdates(manual: Boolean) {
         viewModelScope.launch {
             if (manual) _updateCheckMessage.value = "Checking GitHub Releases..."
-            val result = updateService.checkLatestRelease()
+            val result = updateService.checkLatestRelease(forceNetwork = manual)
             result.onSuccess { info ->
                 preferences.setLastUpdateCheckMs(System.currentTimeMillis())
                 if (info != null && info.isNewerThanInstalled) {
                     _availableUpdate.value = info
-                    val dismissed = preferences.dismissedUpdateTag.first()
-                    if (manual || dismissed != info.tagName) {
+                    val (dismissedTag, dismissedAtMs) = preferences.getDismissedUpdateInfo()
+                    val shouldShow = com.example.data.remote.GitHubReleaseParser.shouldShowPromptAfterDismissal(
+                        release = info,
+                        dismissedTag = dismissedTag,
+                        dismissedAtMs = dismissedAtMs,
+                        manual = manual,
+                    )
+                    if (shouldShow) {
                         _showUpdateDialog.value = true
                     }
-                    if (!manual && playbackSettings.value.updateNotificationsEnabled && dismissed != info.tagName) {
+                    if (!manual && playbackSettings.value.updateNotificationsEnabled && shouldShow) {
                         updateService.showUpdateAvailableNotification(info)
                     }
                     _updateCheckMessage.value = "REVEN ${info.versionName} is available."
                 } else {
-                    if (manual) _updateCheckMessage.value = "You are on the latest version (${com.example.RevenConfig.VERSION_NAME})."
+                    _availableUpdate.value = null
+                    _showUpdateDialog.value = false
+                    if (manual) {
+                        _updateCheckMessage.value =
+                            "You are on the latest version (${com.example.RevenConfig.installedVersionName()})."
+                    }
                 }
             }.onFailure { err ->
                 if (manual) {
-                    _updateCheckMessage.value = if (err.message == "Offline") {
-                        "You're offline. Update check will retry automatically later."
-                    } else {
-                        "Unable to check updates right now."
+                    _updateCheckMessage.value = when {
+                        err is com.example.data.remote.UpdateCheckException && err.isOffline ->
+                            "You're offline. Update check will retry automatically later."
+                        err is com.example.data.remote.UpdateCheckException && err.isRateLimited ->
+                            err.message
+                        err.message == "Offline" ->
+                            "You're offline. Update check will retry automatically later."
+                        else ->
+                            "Unable to check updates right now."
                     }
                 }
             }
@@ -656,8 +1110,10 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissUpdateDialog() {
+        val current = _availableUpdate.value
+        if (current?.isMandatory == true) return
         _showUpdateDialog.value = false
-        val tag = _availableUpdate.value?.tagName ?: return
+        val tag = current?.tagName ?: return
         viewModelScope.launch { preferences.setDismissedUpdateTag(tag) }
     }
 
@@ -669,6 +1125,14 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         val release = _availableUpdate.value ?: return
         viewModelScope.launch { updateService.downloadApk(release) }
     }
+
+    fun buildInstallApkIntent(contentUriString: String): android.content.Intent =
+        updateService.buildInstallApkIntent(contentUriString)
+
+    fun buildUnknownSourcesSettingsIntent(): android.content.Intent =
+        updateService.buildUnknownSourcesSettingsIntent()
+
+    fun refreshInstallPermissionState() = updateService.refreshInstallPermissionState()
 
     fun resetUpdateDownload() = updateService.resetDownloadState()
 

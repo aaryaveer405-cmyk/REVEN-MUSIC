@@ -98,6 +98,14 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_tracks")
     fun observeAllCrossRefs(): Flow<List<PlaylistTrackCrossRef>>
 
+    @Query(
+        """
+        SELECT DISTINCT t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.id = pt.trackId
+        """
+    )
+    fun observeAllPlaylistTracks(): Flow<List<TrackEntity>>
+
     @Transaction
     suspend fun reorderPlaylistTracks(playlistId: String, orderedTrackIds: List<String>) {
         clearPlaylistTracks(playlistId)

@@ -150,6 +150,13 @@ enum class PlayerStyle(val label: String) {
     BEDSIDE("Bedside Minimal"),
 }
 
+enum class PerformanceProfile(val label: String, val detail: String) {
+    AUTO("Auto", "Adapt to device hardware & power"),
+    LITE("Lite", "Lowest memory & lightest UI"),
+    BALANCED("Balanced", "Smooth 60 FPS with light effects"),
+    PERFORMANCE("Performance", "Full 60 FPS animations & blur"),
+}
+
 @Immutable
 data class UserProfile(
     val name: String = "",
@@ -168,6 +175,9 @@ data class PlaybackSettings(
     val autoplayEnabled: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val reducedMotion: Boolean = false,
+    val performanceProfile: PerformanceProfile = PerformanceProfile.AUTO,
+    val reduceBlurEffects: Boolean = false,
+    val batterySaver: Boolean = false,
     val themePreference: ThemePreference = ThemePreference.DARK_OBSIDIAN,
     val fontPreference: FontPreference = FontPreference.INTER_EDITORIAL,
     val playerStyle: PlayerStyle = PlayerStyle.MODERN,
@@ -254,6 +264,7 @@ data class WrappedSummary(
 data class UpdateReleaseInfo(
     val tagName: String,
     val versionName: String,
+    val versionCode: Int = 0,
     val releaseTitle: String,
     val releaseNotes: String,
     val releaseHtmlUrl: String,
@@ -261,14 +272,26 @@ data class UpdateReleaseInfo(
     val apkFileName: String?,
     val apkSizeBytes: Long?,
     val publishedAt: String,
+    val isMandatory: Boolean = false,
+    val isPrerelease: Boolean = false,
     val isNewerThanInstalled: Boolean,
 )
 
 sealed interface UpdateDownloadState {
     data object Idle : UpdateDownloadState
     data class Downloading(val progress: Float, val bytesDownloaded: Long, val totalBytes: Long) : UpdateDownloadState
-    data class Downloaded(val displayPath: String, val contentUriString: String?, val releaseUrl: String) : UpdateDownloadState
-    data class Failed(val message: String) : UpdateDownloadState
+    data class ReadyToInstall(
+        val filePath: String,
+        val contentUriString: String,
+        val displayName: String,
+        val releaseUrl: String,
+        val requiresInstallPermission: Boolean,
+    ) : UpdateDownloadState
+    data class Failed(
+        val message: String,
+        val fallbackReleaseUrl: String? = null,
+        val isSignatureMismatch: Boolean = false,
+    ) : UpdateDownloadState
 }
 
 @Immutable
@@ -276,14 +299,7 @@ data class SearchUiState(
     val query: String = "",
     val suggestions: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
-    val trendingSearches: List<String> = listOf(
-        "Electronic",
-        "Ambient",
-        "Synthwave",
-        "Lo-Fi",
-        "Indie",
-        "Deep House",
-    ),
+    val trendingSearches: List<String> = emptyList(),
     val songs: List<Track> = emptyList(),
     val artists: List<Artist> = emptyList(),
     val albums: List<Album> = emptyList(),

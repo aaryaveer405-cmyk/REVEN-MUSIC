@@ -34,14 +34,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
@@ -64,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,8 +74,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.remote.ProviderAuthLaunch
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.Playlist
@@ -103,6 +105,7 @@ import com.example.ui.components.TextInputDialog
 import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.formatDurationMs
 import com.example.ui.navigation.RevenRoute
+import com.example.ui.performance.LocalPerformanceConfig
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CollectionDetailScreen
 import com.example.ui.screens.DownloadsScreen
@@ -179,6 +182,9 @@ fun RevenApp(viewModel: RevenViewModel) {
     val forgottenFavorites by viewModel.forgottenFavorites.collectAsStateWithLifecycle()
     val alternativeSources by viewModel.alternativeSources.collectAsStateWithLifecycle()
     val isLoadingSources by viewModel.isLoadingSources.collectAsStateWithLifecycle()
+    val providerSessions by viewModel.providerSessions.collectAsStateWithLifecycle()
+    val isMiniPlayerDismissed by viewModel.isMiniPlayerDismissed.collectAsStateWithLifecycle()
+    val performanceConfig by viewModel.performanceConfig.collectAsStateWithLifecycle()
 
     var showNowPlaying by remember { mutableStateOf(false) }
     var nowPlayingInitialTab by remember { mutableStateOf(NowPlayingTab.ARTWORK) }
@@ -188,6 +194,7 @@ fun RevenApp(viewModel: RevenViewModel) {
     var selectedPlaylistForMenu by remember { mutableStateOf<Playlist?>(null) }
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
     var showGlobalSleepTimerSheet by remember { mutableStateOf(false) }
+    var pendingOpenImporter by remember { mutableStateOf(false) }
 
     val view = LocalView.current
     DisposableEffect(playbackState.keepScreenOn) {
@@ -237,7 +244,7 @@ fun RevenApp(viewModel: RevenViewModel) {
         listOf(
             BottomTabItem(RevenRoute.Home, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
             BottomTabItem(RevenRoute.Search, "Search", Icons.Rounded.Search, Icons.Outlined.Search, "nav_search"),
-            BottomTabItem(RevenRoute.Library, "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
+            BottomTabItem(RevenRoute.Library(), "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
             BottomTabItem(RevenRoute.Hub, "Hub", Icons.Rounded.Person, Icons.Outlined.Person, "nav_hub"),
         )
     }
@@ -274,11 +281,12 @@ fun RevenApp(viewModel: RevenViewModel) {
         themePreference = settings.themePreference,
         fontPreference = settings.fontPreference,
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
+        CompositionLocalProvider(LocalPerformanceConfig provides performanceConfig) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
             val useNavigationRail = maxWidth >= 700.dp && !isAuthOrSplashRoute
 
             Scaffold(
@@ -341,63 +349,66 @@ fun RevenApp(viewModel: RevenViewModel) {
                             .fillMaxSize()
                             .then(if (!isAuthOrSplashRoute) Modifier.statusBarsPadding() else Modifier),
                     ) {
+                        val lightMotion = settings.reducedMotion || performanceConfig.reducedTransitions
                         NavHost(
                             navController = navController,
                             startDestination = RevenRoute.Splash,
                             enterTransition = {
-                                if (settings.reducedMotion) {
-                                    fadeIn(tween(120))
+                                if (lightMotion) {
+                                    fadeIn(tween(80))
                                 } else {
                                     val fromTab = initialState.destination.topTabIndex()
                                     val toTab = targetState.destination.topTabIndex()
-                                    val dir = if (fromTab != null && toTab != null) {
-                                        if (toTab >= fromTab) 1 else -1
-                                    } else 1
-                                    slideInHorizontally(
-                                        animationSpec = tween(210, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { dir * (it / 6) },
-                                    ) + fadeIn(tween(180))
+                                    if (fromTab != null && toTab != null) {
+                                        fadeIn(tween(130, easing = FastOutSlowInEasing))
+                                    } else {
+                                        slideInHorizontally(
+                                            animationSpec = tween(175, easing = FastOutSlowInEasing),
+                                            initialOffsetX = { it / 10 },
+                                        ) + fadeIn(tween(150))
+                                    }
                                 }
                             },
                             exitTransition = {
-                                if (settings.reducedMotion) {
-                                    fadeOut(tween(110))
+                                if (lightMotion) {
+                                    fadeOut(tween(70))
                                 } else {
                                     val fromTab = initialState.destination.topTabIndex()
                                     val toTab = targetState.destination.topTabIndex()
-                                    val dir = if (fromTab != null && toTab != null) {
-                                        if (toTab >= fromTab) -1 else 1
-                                    } else -1
-                                    slideOutHorizontally(
-                                        animationSpec = tween(190, easing = FastOutSlowInEasing),
-                                        targetOffsetX = { dir * (it / 8) },
-                                    ) + fadeOut(tween(140))
+                                    if (fromTab != null && toTab != null) {
+                                        fadeOut(tween(100))
+                                    } else {
+                                        slideOutHorizontally(
+                                            animationSpec = tween(155, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { -it / 12 },
+                                        ) + fadeOut(tween(120))
+                                    }
                                 }
                             },
                             popEnterTransition = {
-                                if (settings.reducedMotion) {
-                                    fadeIn(tween(120))
+                                if (lightMotion) {
+                                    fadeIn(tween(80))
                                 } else {
                                     slideInHorizontally(
-                                        animationSpec = tween(210, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { -it / 6 },
-                                    ) + fadeIn(tween(180))
+                                        animationSpec = tween(165, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { -it / 10 },
+                                    ) + fadeIn(tween(140))
                                 }
                             },
                             popExitTransition = {
-                                if (settings.reducedMotion) {
-                                    fadeOut(tween(110))
+                                if (lightMotion) {
+                                    fadeOut(tween(70))
                                 } else {
                                     slideOutHorizontally(
-                                        animationSpec = tween(190, easing = FastOutSlowInEasing),
-                                        targetOffsetX = { it / 6 },
-                                    ) + fadeOut(tween(140))
+                                        animationSpec = tween(155, easing = FastOutSlowInEasing),
+                                        targetOffsetX = { it / 10 },
+                                    ) + fadeOut(tween(120))
                                 }
                             },
                         ) {
                             composable<RevenRoute.Splash> {
                                 SplashScreen(
-                                    onboardingCompleted = userProfile.onboardingCompleted,
+                                    onboardingCompleted = viewModel.isOnboardingCompleted(),
                                     reducedMotion = settings.reducedMotion,
                                     onNavigateToHome = {
                                         navController.navigate(RevenRoute.Home) {
@@ -442,9 +453,28 @@ fun RevenApp(viewModel: RevenViewModel) {
                             composable<RevenRoute.ImportOnboarding> {
                                 ImportOnboardingScreen(
                                     importState = importState,
+                                    providerSessions = providerSessions,
                                     reducedMotion = settings.reducedMotion,
+                                    onClearProviderError = viewModel::clearProviderError,
+                                    onLaunchProviderAuth = { provider ->
+                                        val launch = viewModel.beginProviderAuth(provider)
+                                        if (launch is ProviderAuthLaunch.BrowserIntent) {
+                                            context.startActivity(launch.intent)
+                                        }
+                                        launch
+                                    },
+                                    onCompleteAppleMusicAuth = viewModel::completeAppleMusicAuth,
+                                    onReportAppleMusicError = viewModel::reportAppleMusicError,
+                                    onRefreshProviderPlaylists = viewModel::refreshProviderPlaylists,
+                                    onDisconnectProvider = viewModel::disconnectProvider,
+                                    onImportProviderPlaylists = viewModel::importSelectedProviderPlaylists,
                                     onImportLink = viewModel::importPlaylistFromLink,
                                     onImportFile = viewModel::importPlaylistFromFile,
+                                    onScanLocalMusic = { viewModel.scanLocalMusicFromMediaStore() },
+                                    onImportLocalAudioFolder = viewModel::importLocalAudioFolder,
+                                    onImportLocalAudioFiles = viewModel::importLocalAudioFiles,
+                                    onRetryImport = viewModel::retryLastImport,
+                                    onBack = { navController.popBackStack() },
                                     onSkipOrFinish = {
                                         viewModel.clearImportState()
                                         viewModel.completeOnboarding()
@@ -513,7 +543,8 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 )
                             }
 
-                            composable<RevenRoute.Library> {
+                            composable<RevenRoute.Library> { backStack ->
+                                val route = backStack.toRoute<RevenRoute.Library>()
                                 LibraryScreen(
                                     playlists = playlists,
                                     likedTracks = likedTracks,
@@ -523,15 +554,34 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     listeningStats = listeningStats,
                                     playbackState = playbackState,
                                     importState = importState,
+                                    providerSessions = providerSessions,
                                     userAvatarUri = userProfile.avatarUri,
+                                    openImporterInitially = route.openImporter || pendingOpenImporter,
+                                    onConsumeOpenImporter = { pendingOpenImporter = false },
                                     onOpenProfile = { navController.navigate(RevenRoute.Hub) },
                                     onOpenLibraryCategory = { category ->
                                         navController.navigate(RevenRoute.LibraryCategory(category))
                                     },
                                     onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
+                                    onClearProviderError = viewModel::clearProviderError,
+                                    onLaunchProviderAuth = { provider ->
+                                        val launch = viewModel.beginProviderAuth(provider)
+                                        if (launch is ProviderAuthLaunch.BrowserIntent) {
+                                            context.startActivity(launch.intent)
+                                        }
+                                        launch
+                                    },
+                                    onCompleteAppleMusicAuth = viewModel::completeAppleMusicAuth,
+                                    onReportAppleMusicError = viewModel::reportAppleMusicError,
+                                    onRefreshProviderPlaylists = viewModel::refreshProviderPlaylists,
+                                    onDisconnectProvider = viewModel::disconnectProvider,
+                                    onImportProviderPlaylists = viewModel::importSelectedProviderPlaylists,
                                     onImportLink = viewModel::importPlaylistFromLink,
                                     onImportFile = viewModel::importPlaylistFromFile,
                                     onImportLocalAudio = viewModel::importLocalAudioFiles,
+                                    onScanLocalMusic = { viewModel.scanLocalMusicFromMediaStore() },
+                                    onImportLocalAudioFolder = viewModel::importLocalAudioFolder,
+                                    onRetryImport = viewModel::retryLastImport,
                                     onClearImportState = viewModel::clearImportState,
                                     onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
                                     onPlaylistMore = { selectedPlaylistForMenu = it },
@@ -550,11 +600,9 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 val allLibraryTracks = remember(
                                     likedTracks,
                                     downloadedTracks,
-                                    recentlyPlayed,
-                                    cachedTracks,
                                     playlists,
                                 ) {
-                                    (likedTracks + downloadedTracks + recentlyPlayed + cachedTracks + playlists.flatMap { it.tracks })
+                                    (likedTracks + downloadedTracks + playlists.flatMap { it.tracks })
                                         .distinctBy { it.id }
                                 }
                                 LibraryCategoryScreen(
@@ -684,9 +732,19 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     storageUsedBytes = viewModel.getDownloadsStorageBytes(),
                                     availableUpdate = availableUpdate,
                                     updateCheckMessage = updateCheckMessage,
+                                    deviceCapabilities = viewModel.deviceCapabilities,
+                                    performanceConfig = performanceConfig,
                                     userAvatarUri = userProfile.avatarUri,
                                     onOpenProfile = { navController.navigate(RevenRoute.Hub) },
-                                    onOpenImport = { navController.navigate(RevenRoute.Library) },
+                                    onOpenImport = {
+                                        pendingOpenImporter = true
+                                        navController.navigate(RevenRoute.Library(openImporter = true)) {
+                                            popUpTo<RevenRoute.Home> { saveState = false }
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onClearImageCache = viewModel::clearImageCache,
+                                    onClearTempCache = viewModel::clearTemporaryCache,
                                     onBack = { navController.popBackStack() },
                                     onUpdateSettings = viewModel::updateSettings,
                                     onOpenEqualizer = { navController.navigate(RevenRoute.Equalizer) },
@@ -777,6 +835,8 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 ) {
                                     FloatingMiniPlayer(
                                         playbackState = playbackState,
+                                        isDismissed = isMiniPlayerDismissed,
+                                        onDismiss = viewModel::dismissMiniPlayer,
                                         onExpandPlayer = {
                                             nowPlayingInitialTab = NowPlayingTab.ARTWORK
                                             showNowPlaying = true
@@ -790,28 +850,32 @@ fun RevenApp(viewModel: RevenViewModel) {
                                         onSkipPrevious = viewModel::skipPrevious,
                                     )
                                     Spacer(Modifier.height(2.dp))
-                                    // Mochy-style Floating Capsule Pill Bottom Navigation Bar
+                                    // Mochy-style Floating Frosted Capsule Pill Bottom Navigation Bar (GPU-accelerated)
                                     Surface(
                                         shape = RoundedCornerShape(36.dp),
-                                        color = Color(0xFF141418).copy(alpha = 0.95f),
-                                        shadowElevation = 14.dp,
+                                        color = Color(0xFF16161B).copy(alpha = 0.94f),
+                                        shadowElevation = 0.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
                                             .height(64.dp)
                                             .border(
-                                                width = 0.7.dp,
-                                                color = Color.White.copy(alpha = 0.10f),
+                                                width = 0.8.dp,
+                                                color = Color.White.copy(alpha = 0.14f),
                                                 shape = RoundedCornerShape(36.dp),
                                             ),
                                     ) {
                                         val activeIndex = tabs.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }.coerceAtLeast(0)
                                         val animatedPillIndex by animateFloatAsState(
                                             targetValue = activeIndex.toFloat(),
-                                            animationSpec = spring(
-                                                dampingRatio = 0.82f,
-                                                stiffness = Spring.StiffnessMediumLow,
-                                            ),
+                                            animationSpec = if (performanceConfig.reducedTransitions || settings.reducedMotion) {
+                                                tween(90)
+                                            } else {
+                                                spring(
+                                                    dampingRatio = 0.80f,
+                                                    stiffness = 620f,
+                                                )
+                                            },
                                             label = "bottom_nav_pill_slide",
                                         )
 
@@ -821,16 +885,26 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                 .padding(horizontal = 8.dp),
                                             contentAlignment = Alignment.CenterStart,
                                         ) {
+                                            val density = LocalDensity.current
                                             val tabWidth = maxWidth / tabs.size
                                             val pillPadding = 4.dp
-                                            // Sliding white capsule pill
+                                            val tabWidthPx = with(density) { tabWidth.toPx() }
+                                            val pillPaddingPx = with(density) { pillPadding.toPx() }
+                                            // GPU-composited sliding frosted capsule pill (zero layout re-measure)
                                             Box(
                                                 modifier = Modifier
-                                                    .offset(x = (tabWidth * animatedPillIndex) + pillPadding)
+                                                    .graphicsLayer {
+                                                        translationX = (tabWidthPx * animatedPillIndex) + pillPaddingPx
+                                                    }
                                                     .width(tabWidth - (pillPadding * 2))
                                                     .height(48.dp)
                                                     .clip(RoundedCornerShape(26.dp))
-                                                    .background(Color.White.copy(alpha = 0.16f)),
+                                                    .background(Color.White.copy(alpha = 0.22f))
+                                                    .border(
+                                                        width = 0.6.dp,
+                                                        color = Color.White.copy(alpha = 0.20f),
+                                                        shape = RoundedCornerShape(26.dp),
+                                                    ),
                                             )
 
                                             Row(
@@ -840,9 +914,13 @@ fun RevenApp(viewModel: RevenViewModel) {
                                             ) {
                                                 tabs.forEachIndexed { index, tab ->
                                                     val selected = activeIndex == index
-                                                    val scale by animateFloatAsState(
+                                                    val iconScale by animateFloatAsState(
                                                         targetValue = if (selected) 1.08f else 0.94f,
-                                                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 400f),
+                                                        animationSpec = if (performanceConfig.reducedTransitions || settings.reducedMotion) {
+                                                            tween(80)
+                                                        } else {
+                                                            spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)
+                                                        },
                                                         label = "tab_icon_scale",
                                                     )
                                                     Box(
@@ -869,7 +947,10 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                             tint = if (selected) Color.White else Color(0xFF8E8E93),
                                                             modifier = Modifier
                                                                 .size(25.dp)
-                                                                .scale(scale),
+                                                                .graphicsLayer {
+                                                                    scaleX = iconScale
+                                                                    scaleY = iconScale
+                                                                },
                                                         )
                                                     }
                                                 }
@@ -883,6 +964,8 @@ fun RevenApp(viewModel: RevenViewModel) {
                         if (useNavigationRail) {
                             FloatingMiniPlayer(
                                 playbackState = playbackState,
+                                isDismissed = isMiniPlayerDismissed,
+                                onDismiss = viewModel::dismissMiniPlayer,
                                 onExpandPlayer = {
                                     nowPlayingInitialTab = NowPlayingTab.ARTWORK
                                     showNowPlaying = true
@@ -924,8 +1007,8 @@ fun RevenApp(viewModel: RevenViewModel) {
             // Full-screen Now Playing overlay
             AnimatedVisibility(
                 visible = showNowPlaying,
-                enter = if (settings.reducedMotion) fadeIn() else slideInVertically { it } + fadeIn(),
-                exit = if (settings.reducedMotion) fadeOut() else slideOutVertically { it } + fadeOut(),
+                enter = if (settings.reducedMotion || performanceConfig.reducedTransitions) fadeIn(tween(110)) else slideInVertically { it } + fadeIn(),
+                exit = if (settings.reducedMotion || performanceConfig.reducedTransitions) fadeOut(tween(90)) else slideOutVertically { it } + fadeOut(),
             ) {
                 NowPlayingScreen(
                     playbackState = playbackState,
@@ -950,7 +1033,10 @@ fun RevenApp(viewModel: RevenViewModel) {
                     onJumpToQueueIndex = viewModel::jumpToQueueIndex,
                     onMoveQueueItem = viewModel::moveQueueItem,
                     onRemoveQueueItem = viewModel::removeQueueItem,
-                    onClearQueue = viewModel::clearQueue,
+                    onClearQueue = {
+                        viewModel.clearQueue()
+                        showNowPlaying = false
+                    },
                     onToggleAutoplay = { enabled ->
                         viewModel.updateSettings { it.copy(autoplayEnabled = enabled) }
                     },
@@ -1093,10 +1179,26 @@ fun RevenApp(viewModel: RevenViewModel) {
                     release = updateInfo,
                     downloadState = updateDownloadState,
                     onDownloadNow = viewModel::downloadUpdateApk,
+                    onLaunchInstaller = { uriStr ->
+                        runCatching {
+                            context.startActivity(viewModel.buildInstallApkIntent(uriStr))
+                        }.onFailure {
+                            viewModel.showMessage("Could not launch installer. Open GitHub Releases to download.")
+                        }
+                    },
+                    onOpenInstallSettings = {
+                        runCatching {
+                            context.startActivity(viewModel.buildUnknownSourcesSettingsIntent())
+                        }.onFailure {
+                            viewModel.showMessage("Enable \"Install unknown apps\" for REVEN in Android Settings.")
+                        }
+                    },
+                    onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
                     onDismissLater = viewModel::dismissUpdateDialog,
                     onResetState = viewModel::resetUpdateDownload,
                 )
             }
+        }
         }
     }
 }

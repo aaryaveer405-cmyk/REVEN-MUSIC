@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.remote.HomeFeedData
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
@@ -74,6 +76,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
 import com.example.ui.components.rememberArtworkAccentColor
+import com.example.ui.performance.LocalPerformanceConfig
 
 @Composable
 fun HomeScreen(
@@ -96,6 +99,9 @@ fun HomeScreen(
     onOpenProfile: () -> Unit,
     onOpenHistory: () -> Unit,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val context = LocalContext.current
+    val effectiveReducedMotion = reducedMotion || !perfConfig.enableAmbientAnimation
     val heroTrack = remember(feed, playbackState.currentTrack, recentlyPlayed) {
         feed.becauseArtistTracks.firstOrNull()
             ?: feed.quickPicks.firstOrNull()
@@ -117,7 +123,7 @@ fun HomeScreen(
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         AmbientGradientBackdrop(
             accentColor = heroAccent,
-            reducedMotion = reducedMotion,
+            reducedMotion = effectiveReducedMotion,
         )
 
         LazyColumn(
@@ -206,7 +212,12 @@ fun HomeScreen(
                     ) {
                         if (heroTrack.artworkUrl.isNotBlank()) {
                             AsyncImage(
-                                model = heroTrack.artworkUrl,
+                                model = ImageRequest.Builder(context)
+                                    .data(heroTrack.artworkUrl)
+                                    .size(perfConfig.decodeHeroMaxPx)
+                                    .allowRgb565(perfConfig.useRgb565Decoding)
+                                    .crossfade(if (perfConfig.reducedTransitions) 0 else 200)
+                                    .build(),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -589,7 +600,7 @@ fun HomeScreen(
 
             if (isLoading && feed.trending.isEmpty()) {
                 item(key = "home_loading") {
-                    HomeShimmerSkeleton(reducedMotion = reducedMotion)
+                    HomeShimmerSkeleton(reducedMotion = effectiveReducedMotion)
                 }
             } else if (feed.isOfflineOrEmpty && feed.trending.isEmpty()) {
                 item(key = "home_offline") {

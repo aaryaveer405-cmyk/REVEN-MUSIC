@@ -105,6 +105,7 @@ import com.example.ui.components.RevenTopBar
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.UpiQrCodeImage
 import com.example.ui.components.buildUpiUri
+import com.example.ui.performance.LocalPerformanceConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1006,6 +1007,7 @@ fun MeetDevScreen(
     onOpenHelpUs: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val perfConfig = LocalPerformanceConfig.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1025,8 +1027,8 @@ fun MeetDevScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(172.dp)
-                    .blur(24.dp)
-                    .alpha(0.68f),
+                    .then(if (perfConfig.enableBlur) Modifier.blur(24.dp) else Modifier)
+                    .alpha(if (perfConfig.enableBlur) 0.68f else 0.42f),
             )
             Box(
                 modifier = Modifier
