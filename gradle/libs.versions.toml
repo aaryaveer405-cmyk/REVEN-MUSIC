@@ -43,6 +43,7 @@ googleid = "1.1.1"
 media3 = "1.6.1"
 zxingCore = "3.5.3"
 kotlinxSerializationJson = "1.8.0"
+webkit = "1.18.0"
 
 
 [libraries]
@@ -102,6 +103,7 @@ androidx-media3-session = { group = "androidx.media3", name = "media3-session", 
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 
 
 [plugins]

@@ -1,0 +1,30 @@
+REVEN Music Player — Licensing & Attribution Notice
+====================================================
+
+1. Combined Work License (GNU GPL v3.0)
+---------------------------------------
+Because REVEN incorporates components adapted from Mochy-Music under the
+GNU General Public License v3.0 (GPL-3.0), REVEN as a combined work and all
+distributed APK builds are licensed under the GNU General Public License v3.0.
+See the full license text in the root `LICENSE` file.
+
+Corresponding Source for all releases is publicly available at:
+  https://github.com/aaryaveer405-cmyk/Reven
+
+2. Third-Party Copyright & Modification Notices
+-----------------------------------------------
+* Mochy-Music (https://github.com/realidkroo/Mochy-Music)
+  Copyright (C) Mochy-Music contributors
+  License: GNU General Public License v3.0 (GPL-3.0)
+  Modified and adapted for REVEN (2026-12) in the following files:
+    - app/src/main/java/com/example/data/remote/SpotifyImportModels.kt
+    - app/src/main/java/com/example/data/remote/SpotifyPlaylistManager.kt
+    - app/src/main/java/com/example/data/remote/TrackMatcher.kt
+    - app/src/main/java/com/example/ui/components/SpotifyCaptureDialog.kt
+    - app/src/main/java/com/example/ui/components/PlaylistImportSheet.kt
+
+3. Original REVEN Files (MIT-Compatible)
+----------------------------------------
+Original REVEN source files authored independently of Mochy-Music remain
+compatible with the permissive MIT License (see `LICENSE-MIT`), Copyright (c)
+2026 Aaryaveer, while the combined application is governed by GNU GPL v3.0.

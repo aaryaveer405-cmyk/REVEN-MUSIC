@@ -208,6 +208,26 @@ class RevenRepository(
         )
     }
 
+    suspend fun addLikedTracks(tracks: List<Track>): Int {
+        if (tracks.isEmpty()) return 0
+        val unique = deduplicateTracksPreservingOrder(tracks)
+        val existingMap = trackDao.getTracksByIds(unique.map { it.id }).associateBy { it.id }
+        val now = System.currentTimeMillis()
+        var newlyLikedCount = 0
+        val entities = unique.mapIndexed { idx, track ->
+            val old = existingMap[track.id]
+            val wasLiked = old?.isLiked == true
+            if (!wasLiked) newlyLikedCount++
+            track.toEntity(
+                existingLiked = true,
+                existingLikedAt = old?.likedAtMs?.takeIf { it > 0L } ?: (now + idx),
+                existingLocalPath = old?.localFilePath ?: track.localFilePath,
+            )
+        }
+        trackDao.upsertTracks(entities)
+        return newlyLikedCount
+    }
+
     suspend fun recordMeaningfulPlay(track: Track, durationListenedMs: Long) {
         if (durationListenedMs < RevenConfig.MEANINGFUL_PLAY_MIN_MS &&
             (track.durationMs <= 0L || durationListenedMs < (track.durationMs * RevenConfig.MEANINGFUL_PLAY_MIN_RATIO).toLong())

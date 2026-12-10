@@ -90,7 +90,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import com.example.data.remote.ProviderAuthLaunch
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.Playlist
@@ -101,8 +100,11 @@ import com.example.ui.components.PlaylistOptionsBottomSheet
 import com.example.ui.components.SleepTimerModalSheet
 import com.example.ui.components.SongOptionsBottomSheet
 import com.example.ui.components.SourceSwitcherSheet
+import com.example.ui.components.SpotifyCaptureDialog
+import com.example.ui.components.SpotifyImportModalBottomSheet
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.UpdateAvailableDialog
+import com.example.ui.components.clearSpotifyWebSession
 import com.example.ui.components.formatDurationMs
 import com.example.ui.navigation.RevenRoute
 import com.example.ui.performance.LocalPerformanceConfig
@@ -170,7 +172,6 @@ fun RevenApp(viewModel: RevenViewModel) {
     val uniqueSongsCount by viewModel.uniqueSongsCount.collectAsStateWithLifecycle()
     val lyricsResult by viewModel.lyricsState.collectAsStateWithLifecycle()
     val isLyricsLoading by viewModel.isLyricsLoading.collectAsStateWithLifecycle()
-    val importState by viewModel.importState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
     val monthlyWrapped by viewModel.monthlyWrapped.collectAsStateWithLifecycle()
     val yearlyWrapped by viewModel.yearlyWrapped.collectAsStateWithLifecycle()
@@ -182,9 +183,10 @@ fun RevenApp(viewModel: RevenViewModel) {
     val forgottenFavorites by viewModel.forgottenFavorites.collectAsStateWithLifecycle()
     val alternativeSources by viewModel.alternativeSources.collectAsStateWithLifecycle()
     val isLoadingSources by viewModel.isLoadingSources.collectAsStateWithLifecycle()
-    val providerSessions by viewModel.providerSessions.collectAsStateWithLifecycle()
     val isMiniPlayerDismissed by viewModel.isMiniPlayerDismissed.collectAsStateWithLifecycle()
     val performanceConfig by viewModel.performanceConfig.collectAsStateWithLifecycle()
+    val spotifySession by viewModel.spotifySession.collectAsStateWithLifecycle()
+    val importState by viewModel.importState.collectAsStateWithLifecycle()
 
     var showNowPlaying by remember { mutableStateOf(false) }
     var nowPlayingInitialTab by remember { mutableStateOf(NowPlayingTab.ARTWORK) }
@@ -194,7 +196,8 @@ fun RevenApp(viewModel: RevenViewModel) {
     var selectedPlaylistForMenu by remember { mutableStateOf<Playlist?>(null) }
     var playlistToRename by remember { mutableStateOf<Playlist?>(null) }
     var showGlobalSleepTimerSheet by remember { mutableStateOf(false) }
-    var pendingOpenImporter by remember { mutableStateOf(false) }
+    var showSpotifyImportSheet by remember { mutableStateOf(false) }
+    var showSpotifyCaptureDialog by remember { mutableStateOf(false) }
 
     val view = LocalView.current
     DisposableEffect(playbackState.keepScreenOn) {
@@ -244,7 +247,7 @@ fun RevenApp(viewModel: RevenViewModel) {
         listOf(
             BottomTabItem(RevenRoute.Home, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
             BottomTabItem(RevenRoute.Search, "Search", Icons.Rounded.Search, Icons.Outlined.Search, "nav_search"),
-            BottomTabItem(RevenRoute.Library(), "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
+            BottomTabItem(RevenRoute.Library, "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
             BottomTabItem(RevenRoute.Hub, "Hub", Icons.Rounded.Person, Icons.Outlined.Person, "nav_hub"),
         )
     }
@@ -452,36 +455,28 @@ fun RevenApp(viewModel: RevenViewModel) {
 
                             composable<RevenRoute.ImportOnboarding> {
                                 ImportOnboardingScreen(
+                                    spotifySession = spotifySession,
                                     importState = importState,
-                                    providerSessions = providerSessions,
-                                    reducedMotion = settings.reducedMotion,
-                                    onClearProviderError = viewModel::clearProviderError,
-                                    onLaunchProviderAuth = { provider ->
-                                        val launch = viewModel.beginProviderAuth(provider)
-                                        if (launch is ProviderAuthLaunch.BrowserIntent) {
-                                            context.startActivity(launch.intent)
-                                        }
-                                        launch
+                                    onOpenSpotifySignIn = { showSpotifyCaptureDialog = true },
+                                    onRefreshPlaylists = viewModel::verifyAndLoadSpotifyPlaylists,
+                                    onDisconnectSpotify = {
+                                        clearSpotifyWebSession()
+                                        viewModel.disconnectSpotify()
                                     },
-                                    onCompleteAppleMusicAuth = viewModel::completeAppleMusicAuth,
-                                    onReportAppleMusicError = viewModel::reportAppleMusicError,
-                                    onRefreshProviderPlaylists = viewModel::refreshProviderPlaylists,
-                                    onDisconnectProvider = viewModel::disconnectProvider,
-                                    onImportProviderPlaylists = viewModel::importSelectedProviderPlaylists,
+                                    onImportSelectedPlaylists = viewModel::importSelectedSpotifyPlaylists,
                                     onImportLink = viewModel::importPlaylistFromLink,
                                     onImportFile = viewModel::importPlaylistFromFile,
-                                    onScanLocalMusic = { viewModel.scanLocalMusicFromMediaStore() },
-                                    onImportLocalAudioFolder = viewModel::importLocalAudioFolder,
-                                    onImportLocalAudioFiles = viewModel::importLocalAudioFiles,
+                                    onCancelImport = viewModel::cancelImport,
                                     onRetryImport = viewModel::retryLastImport,
-                                    onBack = { navController.popBackStack() },
-                                    onSkipOrFinish = {
-                                        viewModel.clearImportState()
+                                    onClearImportState = viewModel::clearImportState,
+                                    onShowMessage = viewModel::showMessage,
+                                    onContinue = {
                                         viewModel.completeOnboarding()
                                         navController.navigate(RevenRoute.Home) {
                                             popUpTo<RevenRoute.Welcome> { inclusive = true }
                                         }
                                     },
+                                    onBack = { navController.popBackStack() },
                                 )
                             }
 
@@ -543,8 +538,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 )
                             }
 
-                            composable<RevenRoute.Library> { backStack ->
-                                val route = backStack.toRoute<RevenRoute.Library>()
+                            composable<RevenRoute.Library> {
                                 LibraryScreen(
                                     playlists = playlists,
                                     likedTracks = likedTracks,
@@ -553,36 +547,14 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     recentlyPlayed = recentlyPlayed,
                                     listeningStats = listeningStats,
                                     playbackState = playbackState,
-                                    importState = importState,
-                                    providerSessions = providerSessions,
                                     userAvatarUri = userProfile.avatarUri,
-                                    openImporterInitially = route.openImporter || pendingOpenImporter,
-                                    onConsumeOpenImporter = { pendingOpenImporter = false },
+                                    spotifyConnected = spotifySession.isSignedIn,
+                                    onOpenImport = { showSpotifyImportSheet = true },
                                     onOpenProfile = { navController.navigate(RevenRoute.Hub) },
                                     onOpenLibraryCategory = { category ->
                                         navController.navigate(RevenRoute.LibraryCategory(category))
                                     },
                                     onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
-                                    onClearProviderError = viewModel::clearProviderError,
-                                    onLaunchProviderAuth = { provider ->
-                                        val launch = viewModel.beginProviderAuth(provider)
-                                        if (launch is ProviderAuthLaunch.BrowserIntent) {
-                                            context.startActivity(launch.intent)
-                                        }
-                                        launch
-                                    },
-                                    onCompleteAppleMusicAuth = viewModel::completeAppleMusicAuth,
-                                    onReportAppleMusicError = viewModel::reportAppleMusicError,
-                                    onRefreshProviderPlaylists = viewModel::refreshProviderPlaylists,
-                                    onDisconnectProvider = viewModel::disconnectProvider,
-                                    onImportProviderPlaylists = viewModel::importSelectedProviderPlaylists,
-                                    onImportLink = viewModel::importPlaylistFromLink,
-                                    onImportFile = viewModel::importPlaylistFromFile,
-                                    onImportLocalAudio = viewModel::importLocalAudioFiles,
-                                    onScanLocalMusic = { viewModel.scanLocalMusicFromMediaStore() },
-                                    onImportLocalAudioFolder = viewModel::importLocalAudioFolder,
-                                    onRetryImport = viewModel::retryLastImport,
-                                    onClearImportState = viewModel::clearImportState,
                                     onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
                                     onPlaylistMore = { selectedPlaylistForMenu = it },
                                     onOpenLikedSongs = { navController.navigate(RevenRoute.LikedSongs) },
@@ -735,14 +707,13 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     deviceCapabilities = viewModel.deviceCapabilities,
                                     performanceConfig = performanceConfig,
                                     userAvatarUri = userProfile.avatarUri,
-                                    onOpenProfile = { navController.navigate(RevenRoute.Hub) },
-                                    onOpenImport = {
-                                        pendingOpenImporter = true
-                                        navController.navigate(RevenRoute.Library(openImporter = true)) {
-                                            popUpTo<RevenRoute.Home> { saveState = false }
-                                            launchSingleTop = true
-                                        }
+                                    spotifySession = spotifySession,
+                                    onOpenSpotifyImport = { showSpotifyImportSheet = true },
+                                    onDisconnectSpotify = {
+                                        clearSpotifyWebSession()
+                                        viewModel.disconnectSpotify()
                                     },
+                                    onOpenProfile = { navController.navigate(RevenRoute.Hub) },
                                     onClearImageCache = viewModel::clearImageCache,
                                     onClearTempCache = viewModel::clearTemporaryCache,
                                     onBack = { navController.popBackStack() },
@@ -1196,6 +1167,45 @@ fun RevenApp(viewModel: RevenViewModel) {
                     onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
                     onDismissLater = viewModel::dismissUpdateDialog,
                     onResetState = viewModel::resetUpdateDownload,
+                )
+            }
+
+            if (showSpotifyImportSheet) {
+                SpotifyImportModalBottomSheet(
+                    spotifySession = spotifySession,
+                    importState = importState,
+                    onDismiss = { showSpotifyImportSheet = false },
+                    onOpenSpotifySignIn = { showSpotifyCaptureDialog = true },
+                    onRefreshPlaylists = viewModel::verifyAndLoadSpotifyPlaylists,
+                    onDisconnectSpotify = {
+                        clearSpotifyWebSession()
+                        viewModel.disconnectSpotify()
+                    },
+                    onImportSelectedPlaylists = viewModel::importSelectedSpotifyPlaylists,
+                    onImportLink = viewModel::importPlaylistFromLink,
+                    onImportFile = viewModel::importPlaylistFromFile,
+                    onCancelImport = viewModel::cancelImport,
+                    onRetryImport = viewModel::retryLastImport,
+                    onClearImportState = viewModel::clearImportState,
+                    onOpenImportedPlaylist = { playlistId ->
+                        navController.navigate(RevenRoute.PlaylistDetail(playlistId))
+                    },
+                    onScanLocalMusic = { viewModel.scanLocalMusicFromMediaStore(silent = false) },
+                    onImportLocalAudioFolder = viewModel::importLocalAudioFolder,
+                    onImportLocalAudioFiles = viewModel::importLocalAudioFiles,
+                    onShowMessage = viewModel::showMessage,
+                )
+            }
+
+            if (showSpotifyCaptureDialog) {
+                SpotifyCaptureDialog(
+                    onCaptureHeader = viewModel::onSpotifyWebHeader,
+                    onCookiesUpdated = viewModel::onSpotifyCookies,
+                    onSessionCaptured = {
+                        showSpotifyCaptureDialog = false
+                        viewModel.verifyAndLoadSpotifyPlaylists()
+                    },
+                    onDismiss = { showSpotifyCaptureDialog = false },
                 )
             }
         }

@@ -18,7 +18,7 @@
   </a>
   <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-1c1c22?style=for-the-badge&logo=android&logoColor=white&labelColor=0d0d10" alt="Android Application" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/aaryaveer405-cmyk/Reven?style=for-the-badge&color=1c1c22&labelColor=0d0d10" alt="MIT License" />
+    <img src="https://img.shields.io/github/license/aaryaveer405-cmyk/Reven?style=for-the-badge&color=1c1c22&labelColor=0d0d10" alt="GPL-3.0 License" />
   </a>
 </p>
 
@@ -171,5 +171,5 @@ Built APKs are written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 - **About REVEN**: Built with Kotlin, Jetpack Compose, Material 3, AndroidX Media3, Room, DataStore Preferences, OkHttp, Coil, and ZXing (`Plus Jakarta Sans` & `JetBrains Mono`).
 - **Contributions**: Pull requests and bug reports are welcome on [GitHub Issues](https://github.com/aaryaveer405-cmyk/Reven/issues). Please ensure unit tests compile and pass before opening a PR.
-- **License**: Released under the [MIT License](LICENSE).
+- **License & Attribution**: Released as a combined work under the [GNU General Public License v3.0](LICENSE) (see [NOTICE](NOTICE) for [Mochy-Music](https://github.com/realidkroo/Mochy-Music) GPL-3.0 attribution; original standalone REVEN files remain compatible with the [MIT License](LICENSE-MIT)).
 - **Contact & Support**: Created by **Aaryaveer** ([@aaryaveer_gargote](https://www.instagram.com/aaryaveer_gargote/)). Voluntary developer support via UPI: `aaryaveer1@fam`.

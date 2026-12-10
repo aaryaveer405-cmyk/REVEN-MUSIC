@@ -8,11 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.RevenApplication
 import com.example.data.local.ListeningEventEntity
 import com.example.data.remote.HomeFeedData
-import com.example.data.remote.ImportProvider
 import com.example.data.remote.PlaylistImportResult
-import com.example.data.remote.ProviderAuthCallbackResult
-import com.example.data.remote.ProviderAuthLaunch
-import com.example.data.remote.ProviderSessionState
+import com.example.data.remote.SpotifySessionState
+import com.example.data.remote.SpotifyUnmatchedTrack
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.DownloadItem
@@ -30,6 +28,7 @@ import com.example.domain.model.WrappedSummary
 import com.example.ui.performance.DeviceCapabilities
 import com.example.ui.performance.DevicePerformanceMonitor
 import com.example.ui.performance.ResolvedPerformanceConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,21 +42,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class ImportUiState(
-    val isImporting: Boolean = false,
-    val providerName: String = "",
-    val playlistName: String = "",
-    val processed: Int = 0,
-    val total: Int = 0,
-    val importedCount: Int = 0,
-    val skippedDuplicates: Int = 0,
-    val failedCount: Int = 0,
-    val statusMessage: String? = null,
-    val isError: Boolean = false,
-    val canRetry: Boolean = false,
-    val importedPlaylistId: String? = null,
-)
-
 data class DetailUiState(
     val title: String = "",
     val subtitle: String = "",
@@ -67,18 +51,38 @@ data class DetailUiState(
     val errorMessage: String? = null,
 )
 
+data class ImportUiState(
+    val isImporting: Boolean = false,
+    val providerName: String = "",
+    val playlistName: String = "",
+    val currentLabel: String = "",
+    val processed: Int = 0,
+    val total: Int = 0,
+    val importedCount: Int = 0,
+    val matchedCount: Int = 0,
+    val skippedDuplicates: Int = 0,
+    val failedCount: Int = 0,
+    val unmatchedTracks: List<SpotifyUnmatchedTrack> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val statusMessage: String? = null,
+    val isError: Boolean = false,
+    val canRetry: Boolean = false,
+    val importedPlaylistId: String? = null,
+)
+
 class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as RevenApplication).container
     private val preferences = container.preferences
     private val repository = container.repository
     private val catalogEngine = container.catalogEngine
     private val lyricsEngine = container.lyricsEngine
-    private val playlistImporter = container.playlistImporter
-    private val providerImportManager = container.providerImportManager
     private val downloadManager = container.downloadManager
     private val playerController = container.playerController
     private val updateService = container.updateService
     private val localAudioImporter = container.localAudioImporter
+    private val spotifyPlaylistManager = container.spotifyPlaylistManager
+    private val trackMatcher = container.trackMatcher
+    private val playlistImporter = container.playlistImporter
 
     val userProfile: StateFlow<UserProfile> = preferences.userProfile
         .stateIn(
@@ -168,11 +172,6 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLyricsLoading = MutableStateFlow(false)
     val isLyricsLoading: StateFlow<Boolean> = _isLyricsLoading.asStateFlow()
 
-    private val _importState = MutableStateFlow(ImportUiState())
-    val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
-
-    val providerSessions: StateFlow<Map<ImportProvider, ProviderSessionState>> = providerImportManager.sessions
-
     private val _isMiniPlayerDismissed = MutableStateFlow(false)
     val isMiniPlayerDismissed: StateFlow<Boolean> = _isMiniPlayerDismissed.asStateFlow()
 
@@ -199,10 +198,15 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoadingSources = MutableStateFlow(false)
     val isLoadingSources: StateFlow<Boolean> = _isLoadingSources.asStateFlow()
 
+    val spotifySession: StateFlow<SpotifySessionState> = spotifyPlaylistManager.sessionState
+
+    private val _importState = MutableStateFlow(ImportUiState())
+    val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
+
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
-    private var importJob: Job? = null
     private var localScanJob: Job? = null
+    private var importJob: Job? = null
     private var lastImportRetryAction: (() -> Unit)? = null
     private var lastLoadedLyricsTrackId: String? = null
 
@@ -241,6 +245,13 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         // Auto-refresh local device library when audio permission is already granted
         localAudioImporter.registerMediaObserver {
             scanLocalMusicFromMediaStore(silent = true)
+        }
+
+        // Refresh Spotify playlists silently when an encrypted Spotify session is already stored
+        if (spotifyPlaylistManager.hasConfirmedSession()) {
+            viewModelScope.launch {
+                runCatching { spotifyPlaylistManager.verifyAndLoadPlaylists() }
+            }
         }
     }
 
@@ -520,138 +531,172 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Unified Multi-Provider OAuth / MusicKit & Playlist Import (Spotify, Apple Music, YouTube Music, Tidal)
-    fun clearProviderError(provider: ImportProvider) = providerImportManager.clearError(provider)
+    // Spotify Web Session Capture & Playlist Import (Mochy-adapted)
+    fun onSpotifyWebHeader(name: String, value: String, url: String): Boolean =
+        spotifyPlaylistManager.onCaptureHeader(name, value, url)
 
-    fun beginProviderAuth(provider: ImportProvider): ProviderAuthLaunch =
-        providerImportManager.beginSignIn(provider)
+    fun onSpotifyCookies(cookieString: String?): Boolean =
+        spotifyPlaylistManager.updateSpDcFromCookieString(cookieString)
 
-    fun completeAppleMusicAuth(musicUserToken: String) {
+    fun clearSpotifyError() = spotifyPlaylistManager.clearError()
+
+    fun verifyAndLoadSpotifyPlaylists() {
         viewModelScope.launch {
-            when (val res = providerImportManager.completeAppleMusicAuthorization(musicUserToken)) {
-                is ProviderAuthCallbackResult.Authenticated -> showMessage("Connected to Apple Music")
-                is ProviderAuthCallbackResult.Cancelled -> showMessage(res.reason)
-                is ProviderAuthCallbackResult.Error -> showMessage(res.message)
+            val state = spotifyPlaylistManager.verifyAndLoadPlaylists()
+            if (state.isSignedIn) {
+                val who = state.displayName?.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
+                showMessage("Connected to Spotify$who")
+            } else if (!state.errorMessage.isNullOrBlank()) {
+                showMessage(state.errorMessage)
             }
         }
     }
 
-    fun reportAppleMusicError(message: String, cancelled: Boolean) {
-        providerImportManager.reportAppleMusicErrorOrCancel(message, cancelled)
-    }
-
-    fun handleOAuthCallback(uri: Uri) {
-        viewModelScope.launch {
-            when (val res = providerImportManager.handleOAuthCallback(uri)) {
-                is ProviderAuthCallbackResult.Authenticated -> {
-                    val who = res.displayName?.let { " as $it" } ?: ""
-                    showMessage("Connected to ${res.provider.displayName}$who")
-                }
-                is ProviderAuthCallbackResult.Cancelled -> showMessage(res.reason)
-                is ProviderAuthCallbackResult.Error -> showMessage(res.message)
-            }
+    fun disconnectSpotify() {
+        if (importState.value.isImporting && importState.value.providerName == "Spotify") {
+            importJob?.cancel()
+            importJob = null
+            _importState.value = ImportUiState()
         }
+        spotifyPlaylistManager.disconnect()
+        showMessage("Disconnected from Spotify")
     }
 
-    fun refreshProviderPlaylists(provider: ImportProvider) {
-        viewModelScope.launch { providerImportManager.refreshPlaylists(provider) }
-    }
-
-    fun disconnectProvider(provider: ImportProvider) {
-        providerImportManager.disconnect(provider)
-        showMessage("Disconnected from ${provider.displayName}")
-    }
-
-    fun importSelectedProviderPlaylists(provider: ImportProvider, selectedIds: Set<String>) {
+    fun importSelectedSpotifyPlaylists(selectedIds: Set<String>) {
         if (selectedIds.isEmpty()) return
-        val available = providerSessions.value[provider]?.playlists.orEmpty().filter { it.id in selectedIds }
+        val available = spotifySession.value.playlists.filter { it.id in selectedIds }
         if (available.isEmpty()) return
 
-        lastImportRetryAction = { importSelectedProviderPlaylists(provider, selectedIds) }
+        lastImportRetryAction = { importSelectedSpotifyPlaylists(selectedIds) }
         importJob?.cancel()
         importJob = viewModelScope.launch {
             var totalAdded = 0
             var totalSkipped = 0
-            var totalFailed = 0
+            val totalUnmatched = mutableListOf<SpotifyUnmatchedTrack>()
             var lastPlaylistId: String? = null
+            var hadExtractableTracks = false
 
-            for (summary in available) {
-                _importState.value = ImportUiState(
-                    isImporting = true,
-                    providerName = provider.displayName,
-                    playlistName = summary.name,
-                    processed = 0,
-                    total = summary.trackCount.coerceAtLeast(1),
-                )
-                val rawTracks = providerImportManager.fetchTracksForPlaylist(provider, summary.id)
-                if (rawTracks.isEmpty()) {
-                    continue
-                }
-                val resolved = providerImportManager.resolveTracksForImport(rawTracks) { done, total ->
-                    _importState.update {
-                        it.copy(
-                            isImporting = true,
-                            providerName = provider.displayName,
-                            playlistName = summary.name,
-                            processed = done,
-                            total = total,
-                        )
+            try {
+                for (summary in available) {
+                    _importState.value = ImportUiState(
+                        isImporting = true,
+                        providerName = "Spotify",
+                        playlistName = summary.name,
+                        currentLabel = "Fetching tracks...",
+                        processed = 0,
+                        total = summary.trackCount.coerceAtLeast(1),
+                        matchedCount = totalAdded,
+                        skippedDuplicates = totalSkipped,
+                        failedCount = totalUnmatched.size,
+                    )
+
+                    val rawTracks = spotifyPlaylistManager.fetchPlaylistTracks(summary)
+                    if (rawTracks.isEmpty()) continue
+                    hadExtractableTracks = true
+
+                    val resolved = trackMatcher.resolveTracks(
+                        tracks = rawTracks,
+                        playlistName = summary.name,
+                    ) { done, total, matchedSoFar, unmatchedSoFar, label ->
+                        _importState.update {
+                            it.copy(
+                                isImporting = true,
+                                providerName = "Spotify",
+                                playlistName = summary.name,
+                                currentLabel = label,
+                                processed = done,
+                                total = total,
+                                matchedCount = totalAdded + matchedSoFar,
+                                failedCount = totalUnmatched.size + unmatchedSoFar,
+                            )
+                        }
+                    }
+
+                    totalUnmatched.addAll(resolved.unmatchedTracks)
+                    if (resolved.resolvedTracks.isEmpty()) continue
+
+                    if (summary.isLikedCollection) {
+                        val added = repository.addLikedTracks(resolved.resolvedTracks)
+                        totalAdded += added
+                        totalSkipped += (resolved.resolvedTracks.size - added).coerceAtLeast(0)
+                    } else {
+                        val existingPlaylist = playlists.value.firstOrNull {
+                            it.name.equals(summary.name, ignoreCase = true) && it.importSource == "Spotify"
+                        }
+                        if (existingPlaylist != null) {
+                            val added = repository.addTracksToPlaylist(existingPlaylist.id, resolved.resolvedTracks)
+                            totalAdded += added
+                            totalSkipped += (resolved.resolvedTracks.size - added).coerceAtLeast(0)
+                            lastPlaylistId = existingPlaylist.id
+                        } else {
+                            val createdId = repository.createPlaylist(
+                                name = summary.name,
+                                description = if (summary.ownerName.isNotBlank()) {
+                                    "Imported from Spotify (${summary.ownerName})"
+                                } else {
+                                    "Imported from Spotify"
+                                },
+                                artworkUrl = summary.artworkUrl,
+                                initialTracks = resolved.resolvedTracks,
+                                isImported = true,
+                                importSource = "Spotify",
+                            )
+                            totalAdded += resolved.resolvedTracks.size
+                            lastPlaylistId = createdId
+                        }
                     }
                 }
-                totalFailed += resolved.failedQueries.size
-                if (resolved.resolvedTracks.isEmpty()) continue
 
-                val existingPlaylist = playlists.value.firstOrNull {
-                    it.name.equals(summary.name, ignoreCase = true) && it.importSource == provider.displayName
-                }
-                if (existingPlaylist != null) {
-                    val added = repository.addTracksToPlaylist(existingPlaylist.id, resolved.resolvedTracks)
-                    totalAdded += added
-                    totalSkipped += (resolved.resolvedTracks.size - added).coerceAtLeast(0)
-                    lastPlaylistId = existingPlaylist.id
-                } else {
-                    val createdId = repository.createPlaylist(
-                        name = summary.name,
-                        description = if (summary.ownerName.isNotBlank()) {
-                            "Imported from ${provider.displayName} (${summary.ownerName})"
-                        } else {
-                            "Imported from ${provider.displayName}"
-                        },
-                        artworkUrl = summary.artworkUrl,
-                        initialTracks = resolved.resolvedTracks,
-                        isImported = true,
-                        importSource = provider.displayName,
+                if (!hadExtractableTracks || (totalAdded == 0 && totalSkipped == 0)) {
+                    val errMsg = if (!hadExtractableTracks) {
+                        "Could not read tracks from the selected Spotify collection(s). Try refreshing your Spotify connection."
+                    } else {
+                        "No matching playable tracks were found for the selected Spotify playlist(s)."
+                    }
+                    _importState.value = ImportUiState(
+                        isImporting = false,
+                        providerName = "Spotify",
+                        unmatchedTracks = totalUnmatched,
+                        failedCount = totalUnmatched.size,
+                        isError = true,
+                        canRetry = true,
+                        statusMessage = errMsg,
                     )
-                    totalAdded += resolved.resolvedTracks.size
-                    lastPlaylistId = createdId
+                } else {
+                    lastImportRetryAction = null
+                    val summaryMsg = buildString {
+                        append("Imported $totalAdded track${if (totalAdded == 1) "" else "s"} from Spotify")
+                        if (totalSkipped > 0) append(" ($totalSkipped duplicate${if (totalSkipped == 1) "" else "s"} skipped)")
+                        if (totalUnmatched.isNotEmpty()) append(" · ${totalUnmatched.size} not found")
+                    }
+                    _importState.value = ImportUiState(
+                        isImporting = false,
+                        providerName = "Spotify",
+                        importedCount = totalAdded,
+                        matchedCount = totalAdded,
+                        skippedDuplicates = totalSkipped,
+                        failedCount = totalUnmatched.size,
+                        unmatchedTracks = totalUnmatched,
+                        statusMessage = summaryMsg,
+                        importedPlaylistId = lastPlaylistId,
+                    )
+                    showMessage(summaryMsg)
                 }
-            }
-
-            if (totalAdded == 0 && totalSkipped == 0) {
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
                 _importState.value = ImportUiState(
                     isImporting = false,
-                    providerName = provider.displayName,
+                    providerName = "Spotify",
+                    importedCount = totalAdded,
+                    matchedCount = totalAdded,
+                    skippedDuplicates = totalSkipped,
+                    failedCount = totalUnmatched.size,
+                    unmatchedTracks = totalUnmatched,
                     isError = true,
                     canRetry = true,
-                    statusMessage = "No playable tracks could be matched from the selected ${provider.displayName} collection(s).",
+                    statusMessage = err.message ?: "Spotify import failed unexpectedly.",
                 )
-            } else {
-                lastImportRetryAction = null
-                val summaryMsg = buildString {
-                    append("Imported $totalAdded track${if (totalAdded == 1) "" else "s"} from ${provider.displayName}")
-                    if (totalSkipped > 0) append(" ($totalSkipped duplicate${if (totalSkipped == 1) "" else "s"} skipped)")
-                    if (totalFailed > 0) append(" · $totalFailed unavailable")
-                }
-                _importState.value = ImportUiState(
-                    isImporting = false,
-                    providerName = provider.displayName,
-                    importedCount = totalAdded,
-                    skippedDuplicates = totalSkipped,
-                    failedCount = totalFailed,
-                    statusMessage = summaryMsg,
-                    importedPlaylistId = lastPlaylistId,
-                )
-                showMessage(summaryMsg)
             }
         }
     }
@@ -665,63 +710,87 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
                 isImporting = true,
                 providerName = "Playlist Link",
                 playlistName = url,
+                currentLabel = "Resolving playlist...",
             )
-            val res = playlistImporter.importFromLink(url) { processed, total ->
-                _importState.update {
-                    it.copy(isImporting = true, processed = processed, total = total)
-                }
-            }
-            when (res) {
-                is PlaylistImportResult.Success -> {
-                    lastImportRetryAction = null
-                    val existingPl = playlists.value.firstOrNull {
-                        it.name.equals(res.data.title, ignoreCase = true) &&
-                            it.importSource == res.data.sourceLabel
-                    }
-                    val plId: String
-                    val addedCount: Int
-                    val skippedCount: Int
-                    if (existingPl != null) {
-                        plId = existingPl.id
-                        addedCount = repository.addTracksToPlaylist(plId, res.data.resolvedTracks)
-                        skippedCount = (res.data.resolvedTracks.size - addedCount).coerceAtLeast(0)
-                    } else {
-                        plId = repository.createPlaylist(
-                            name = res.data.title,
-                            description = "Imported via ${res.data.sourceLabel}",
-                            artworkUrl = res.data.artworkUrl,
-                            initialTracks = res.data.resolvedTracks,
-                            isImported = true,
-                            importSource = res.data.sourceLabel,
+            try {
+                val res = playlistImporter.importFromLink(url) { processed, total, matched, unmatched, label ->
+                    _importState.update {
+                        it.copy(
+                            isImporting = true,
+                            processed = processed,
+                            total = total,
+                            matchedCount = matched,
+                            failedCount = unmatched,
+                            currentLabel = label,
                         )
-                        addedCount = res.data.resolvedTracks.size
-                        skippedCount = 0
                     }
-                    val msg = buildString {
-                        append("Imported \"${res.data.title}\" ($addedCount tracks)")
-                        if (skippedCount > 0) append(" · $skippedCount duplicates skipped")
+                }
+                when (res) {
+                    is PlaylistImportResult.Success -> {
+                        lastImportRetryAction = null
+                        val existingPl = playlists.value.firstOrNull {
+                            it.name.equals(res.data.title, ignoreCase = true) &&
+                                it.importSource == res.data.sourceLabel
+                        }
+                        val plId: String
+                        val addedCount: Int
+                        val skippedCount: Int
+                        if (existingPl != null) {
+                            plId = existingPl.id
+                            addedCount = repository.addTracksToPlaylist(plId, res.data.resolvedTracks)
+                            skippedCount = (res.data.resolvedTracks.size - addedCount).coerceAtLeast(0)
+                        } else {
+                            plId = repository.createPlaylist(
+                                name = res.data.title,
+                                description = "Imported via ${res.data.sourceLabel}",
+                                artworkUrl = res.data.artworkUrl,
+                                initialTracks = res.data.resolvedTracks,
+                                isImported = true,
+                                importSource = res.data.sourceLabel,
+                            )
+                            addedCount = res.data.resolvedTracks.size
+                            skippedCount = 0
+                        }
+                        val msg = buildString {
+                            append("Imported \"${res.data.title}\" ($addedCount tracks)")
+                            if (skippedCount > 0) append(" · $skippedCount duplicates skipped")
+                            if (res.data.unmatchedTracks.isNotEmpty()) append(" · ${res.data.unmatchedTracks.size} not found")
+                        }
+                        _importState.value = ImportUiState(
+                            isImporting = false,
+                            providerName = res.data.sourceLabel,
+                            playlistName = res.data.title,
+                            importedCount = addedCount,
+                            matchedCount = addedCount,
+                            skippedDuplicates = skippedCount,
+                            failedCount = res.data.unmatchedTracks.size,
+                            unmatchedTracks = res.data.unmatchedTracks,
+                            warnings = res.data.warnings,
+                            statusMessage = msg,
+                            importedPlaylistId = plId,
+                        )
+                        showMessage(msg)
                     }
-                    _importState.value = ImportUiState(
-                        isImporting = false,
-                        providerName = res.data.sourceLabel,
-                        playlistName = res.data.title,
-                        importedCount = addedCount,
-                        skippedDuplicates = skippedCount,
-                        failedCount = res.data.unresolvedQueries.size,
-                        statusMessage = msg,
-                        importedPlaylistId = plId,
-                    )
-                    showMessage(msg)
+                    is PlaylistImportResult.Error -> {
+                        _importState.value = ImportUiState(
+                            isImporting = false,
+                            providerName = "Playlist Link",
+                            statusMessage = res.message,
+                            isError = true,
+                            canRetry = true,
+                        )
+                    }
                 }
-                is PlaylistImportResult.Error -> {
-                    _importState.value = ImportUiState(
-                        isImporting = false,
-                        providerName = "Playlist Link",
-                        statusMessage = res.message,
-                        isError = true,
-                        canRetry = true,
-                    )
-                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                _importState.value = ImportUiState(
+                    isImporting = false,
+                    providerName = "Playlist Link",
+                    statusMessage = err.message ?: "Failed to import playlist link.",
+                    isError = true,
+                    canRetry = true,
+                )
             }
         }
     }
@@ -733,64 +802,100 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             _importState.value = ImportUiState(
                 isImporting = true,
                 providerName = "Playlist File",
+                currentLabel = "Reading playlist file...",
             )
-            val res = playlistImporter.importFromFileUri(uri) { processed, total ->
-                _importState.update {
-                    it.copy(isImporting = true, processed = processed, total = total)
-                }
-            }
-            when (res) {
-                is PlaylistImportResult.Success -> {
-                    lastImportRetryAction = null
-                    val existingPl = playlists.value.firstOrNull {
-                        it.name.equals(res.data.title, ignoreCase = true) &&
-                            it.importSource == res.data.sourceLabel
-                    }
-                    val plId: String
-                    val addedCount: Int
-                    val skippedCount: Int
-                    if (existingPl != null) {
-                        plId = existingPl.id
-                        addedCount = repository.addTracksToPlaylist(plId, res.data.resolvedTracks)
-                        skippedCount = (res.data.resolvedTracks.size - addedCount).coerceAtLeast(0)
-                    } else {
-                        plId = repository.createPlaylist(
-                            name = res.data.title,
-                            description = "Imported via ${res.data.sourceLabel}",
-                            artworkUrl = res.data.artworkUrl,
-                            initialTracks = res.data.resolvedTracks,
-                            isImported = true,
-                            importSource = res.data.sourceLabel,
+            try {
+                val res = playlistImporter.importFromFileUri(uri) { processed, total, matched, unmatched, label ->
+                    _importState.update {
+                        it.copy(
+                            isImporting = true,
+                            processed = processed,
+                            total = total,
+                            matchedCount = matched,
+                            failedCount = unmatched,
+                            currentLabel = label,
                         )
-                        addedCount = res.data.resolvedTracks.size
-                        skippedCount = 0
                     }
-                    val msg = buildString {
-                        append("Imported \"${res.data.title}\" ($addedCount tracks)")
-                        if (skippedCount > 0) append(" · $skippedCount duplicates skipped")
+                }
+                when (res) {
+                    is PlaylistImportResult.Success -> {
+                        lastImportRetryAction = null
+                        val existingPl = playlists.value.firstOrNull {
+                            it.name.equals(res.data.title, ignoreCase = true) &&
+                                it.importSource == res.data.sourceLabel
+                        }
+                        val plId: String
+                        val addedCount: Int
+                        val skippedCount: Int
+                        if (existingPl != null) {
+                            plId = existingPl.id
+                            addedCount = repository.addTracksToPlaylist(plId, res.data.resolvedTracks)
+                            skippedCount = (res.data.resolvedTracks.size - addedCount).coerceAtLeast(0)
+                        } else {
+                            plId = repository.createPlaylist(
+                                name = res.data.title,
+                                description = "Imported via ${res.data.sourceLabel}",
+                                artworkUrl = res.data.artworkUrl,
+                                initialTracks = res.data.resolvedTracks,
+                                isImported = true,
+                                importSource = res.data.sourceLabel,
+                            )
+                            addedCount = res.data.resolvedTracks.size
+                            skippedCount = 0
+                        }
+                        val msg = buildString {
+                            append("Imported \"${res.data.title}\" ($addedCount tracks)")
+                            if (skippedCount > 0) append(" · $skippedCount duplicates skipped")
+                            if (res.data.unmatchedTracks.isNotEmpty()) append(" · ${res.data.unmatchedTracks.size} not found")
+                        }
+                        _importState.value = ImportUiState(
+                            isImporting = false,
+                            providerName = res.data.sourceLabel,
+                            playlistName = res.data.title,
+                            importedCount = addedCount,
+                            matchedCount = addedCount,
+                            skippedDuplicates = skippedCount,
+                            failedCount = res.data.unmatchedTracks.size,
+                            unmatchedTracks = res.data.unmatchedTracks,
+                            warnings = res.data.warnings,
+                            statusMessage = msg,
+                            importedPlaylistId = plId,
+                        )
+                        showMessage(msg)
                     }
-                    _importState.value = ImportUiState(
-                        isImporting = false,
-                        providerName = res.data.sourceLabel,
-                        playlistName = res.data.title,
-                        importedCount = addedCount,
-                        skippedDuplicates = skippedCount,
-                        failedCount = res.data.unresolvedQueries.size,
-                        statusMessage = msg,
-                        importedPlaylistId = plId,
-                    )
-                    showMessage(msg)
+                    is PlaylistImportResult.Error -> {
+                        _importState.value = ImportUiState(
+                            isImporting = false,
+                            providerName = "Playlist File",
+                            statusMessage = res.message,
+                            isError = true,
+                            canRetry = true,
+                        )
+                    }
                 }
-                is PlaylistImportResult.Error -> {
-                    _importState.value = ImportUiState(
-                        isImporting = false,
-                        providerName = "Playlist File",
-                        statusMessage = res.message,
-                        isError = true,
-                        canRetry = true,
-                    )
-                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Exception) {
+                _importState.value = ImportUiState(
+                    isImporting = false,
+                    providerName = "Playlist File",
+                    statusMessage = err.message ?: "Failed to import playlist file.",
+                    isError = true,
+                    canRetry = true,
+                )
             }
+        }
+    }
+
+    fun cancelImport() {
+        importJob?.cancel()
+        importJob = null
+        _importState.update {
+            it.copy(
+                isImporting = false,
+                statusMessage = "Import stopped.",
+                canRetry = lastImportRetryAction != null,
+            )
         }
     }
 

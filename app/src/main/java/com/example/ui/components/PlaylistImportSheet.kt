@@ -1,21 +1,31 @@
+/*
+ * Adapted from Mochy-Music (https://github.com/realidkroo/Mochy-Music)
+ * Copyright (C) Mochy-Music contributors
+ * Modified and adapted for REVEN (2026-12)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details (root LICENSE file).
+ */
+
 package com.example.ui.components
 
-import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +37,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -42,15 +51,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,23 +78,21 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -85,16 +100,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.example.data.remote.ImportProvider
 import com.example.data.remote.LocalAudioImporter
-import com.example.data.remote.ProviderAuthLaunch
-import com.example.data.remote.ProviderSessionState
+import com.example.data.remote.SpotifyPlaylistSummary
+import com.example.data.remote.SpotifySessionState
 import com.example.ui.ImportUiState
-import com.example.ui.performance.LocalPerformanceConfig
-import org.json.JSONObject
+
+private val SpotifyGreen = Color(0xFF1DB954)
 
 @Composable
 fun SpotifyBrandIcon(modifier: Modifier = Modifier) {
@@ -115,172 +126,28 @@ fun SpotifyBrandIcon(modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-fun AppleMusicBrandIcon(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val beamPath = Path().apply {
-            moveTo(w * 0.38f, h * 0.24f)
-            lineTo(w * 0.78f, h * 0.16f)
-            lineTo(w * 0.78f, h * 0.30f)
-            lineTo(w * 0.38f, h * 0.38f)
-            close()
-        }
-        drawPath(beamPath, color = Color.White)
-        val stemWidth = w * 0.09f
-        drawLine(
-            color = Color.White,
-            start = Offset(w * 0.42f, h * 0.28f),
-            end = Offset(w * 0.42f, h * 0.72f),
-            strokeWidth = stemWidth,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = Color.White,
-            start = Offset(w * 0.74f, h * 0.20f),
-            end = Offset(w * 0.74f, h * 0.64f),
-            strokeWidth = stemWidth,
-            cap = StrokeCap.Round,
-        )
-        drawCircle(color = Color.White, radius = w * 0.11f, center = Offset(w * 0.33f, h * 0.73f))
-        drawCircle(color = Color.White, radius = w * 0.11f, center = Offset(w * 0.65f, h * 0.65f))
-    }
-}
-
-@Composable
-fun YouTubeMusicBrandIcon(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val r = size.minDimension / 2f
-        val c = Offset(r, r)
-        drawCircle(
-            color = Color.White,
-            radius = r * 0.78f,
-            center = c,
-            style = Stroke(width = size.minDimension * 0.08f, join = StrokeJoin.Round),
-        )
-        val tri = Path().apply {
-            moveTo(size.width * 0.41f, size.height * 0.31f)
-            lineTo(size.width * 0.69f, size.height * 0.50f)
-            lineTo(size.width * 0.41f, size.height * 0.69f)
-            close()
-        }
-        drawPath(tri, color = Color.White)
-    }
-}
-
-@Composable
-fun TidalBrandIcon(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val d = size.minDimension * 0.18f
-        val cx = size.width / 2f
-        val cy = size.height * 0.38f
-        listOf(
-            Offset(cx - d * 1.4f, cy),
-            Offset(cx, cy),
-            Offset(cx + d * 1.4f, cy),
-            Offset(cx, cy + d * 1.4f),
-        ).forEach { center ->
-            val diamond = Path().apply {
-                moveTo(center.x, center.y - d * 0.65f)
-                lineTo(center.x + d * 0.65f, center.y)
-                lineTo(center.x, center.y + d * 0.65f)
-                lineTo(center.x - d * 0.65f, center.y)
-                close()
-            }
-            drawPath(diamond, color = Color.White)
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportProviderModalBottomSheet(
+fun SpotifyImportModalBottomSheet(
+    spotifySession: SpotifySessionState,
     importState: ImportUiState,
-    providerSessions: Map<ImportProvider, ProviderSessionState>,
     onDismiss: () -> Unit,
-    onClearProviderError: (ImportProvider) -> Unit,
-    onLaunchProviderAuth: (ImportProvider) -> ProviderAuthLaunch,
-    onCompleteAppleMusicAuth: (String) -> Unit,
-    onReportAppleMusicError: (String, Boolean) -> Unit,
-    onRefreshProviderPlaylists: (ImportProvider) -> Unit,
-    onDisconnectProvider: (ImportProvider) -> Unit,
-    onImportProviderPlaylists: (ImportProvider, Set<String>) -> Unit,
+    onOpenSpotifySignIn: () -> Unit,
+    onRefreshPlaylists: () -> Unit,
+    onDisconnectSpotify: () -> Unit,
+    onImportSelectedPlaylists: (Set<String>) -> Unit,
     onImportLink: (String) -> Unit,
     onImportFile: (Uri) -> Unit,
-    onScanLocalMusic: () -> Unit = {},
-    onImportLocalAudioFolder: (Uri) -> Unit = {},
-    onImportLocalAudioFiles: (List<Uri>) -> Unit = {},
-    onRetryImport: () -> Unit = {},
-    initialStep: Int = 0,
-    initialProvider: ImportProvider = ImportProvider.SPOTIFY,
+    onCancelImport: () -> Unit,
+    onRetryImport: () -> Unit,
+    onClearImportState: () -> Unit,
+    onOpenImportedPlaylist: (String) -> Unit = {},
+    onScanLocalMusic: (() -> Unit)? = null,
+    onImportLocalAudioFolder: ((Uri) -> Unit)? = null,
+    onImportLocalAudioFiles: ((List<Uri>) -> Unit)? = null,
+    onShowMessage: (String) -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val perfConfig = LocalPerformanceConfig.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var step by remember(initialStep, initialProvider) { mutableIntStateOf(initialStep) }
-    var selectedProvider by remember(initialProvider) { mutableStateOf(initialProvider) }
-    var linkInput by remember { mutableStateOf("") }
-    var selectedIds by remember { mutableStateOf(setOf<String>()) }
-    var appleMusicDevTokenForWeb by remember { mutableStateOf<String?>(null) }
-    var localPermissionDenied by remember { mutableStateOf(false) }
-
-    val activeSession = providerSessions[selectedProvider]
-        ?: ProviderSessionState(selectedProvider)
-
-    // Auto-advance from Setup to Playlist Picker as soon as authentication succeeds
-    LaunchedEffect(activeSession.isSignedIn, selectedProvider, step) {
-        if (activeSession.isSignedIn && step == 1) {
-            step = 2
-            selectedIds = emptySet()
-            if (activeSession.playlists.isEmpty() && !activeSession.isLoading) {
-                onRefreshProviderPlaylists(selectedProvider)
-            }
-        }
-    }
-
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-        onResult = { uri ->
-            if (uri != null) {
-                onImportFile(uri)
-                onDismiss()
-            }
-        },
-    )
-
-    val audioScanPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            if (granted) {
-                localPermissionDenied = false
-                onScanLocalMusic()
-                onDismiss()
-            } else {
-                localPermissionDenied = true
-            }
-        },
-    )
-
-    val folderPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree(),
-        onResult = { uri ->
-            if (uri != null) {
-                onImportLocalAudioFolder(uri)
-                onDismiss()
-            }
-        },
-    )
-
-    val localAudioFilesPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-        onResult = { uris ->
-            if (uris.isNotEmpty()) {
-                onImportLocalAudioFiles(uris)
-                onDismiss()
-            }
-        },
-    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -297,955 +164,1133 @@ fun ImportProviderModalBottomSheet(
             )
         },
     ) {
-        AnimatedContent(
-            targetState = step,
-            transitionSpec = {
-                val enterDuration = if (perfConfig.reducedTransitions) 80 else 180
-                val exitDuration = if (perfConfig.reducedTransitions) 60 else 120
-                fadeIn(tween(enterDuration)) togetherWith fadeOut(tween(exitDuration))
-            },
-            label = "import_sheet_step",
-        ) { currentStep ->
-            Column(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 32.dp)
+                .testTag("spotify_import_sheet"),
+        ) {
+            SpotifyImportContent(
+                spotifySession = spotifySession,
+                importState = importState,
+                onOpenSpotifySignIn = onOpenSpotifySignIn,
+                onRefreshPlaylists = onRefreshPlaylists,
+                onDisconnectSpotify = onDisconnectSpotify,
+                onImportSelectedPlaylists = onImportSelectedPlaylists,
+                onImportLink = onImportLink,
+                onImportFile = onImportFile,
+                onCancelImport = onCancelImport,
+                onRetryImport = onRetryImport,
+                onClearImportState = onClearImportState,
+                onOpenImportedPlaylist = { id ->
+                    onDismiss()
+                    onOpenImportedPlaylist(id)
+                },
+                onDoneAfterImport = {
+                    onClearImportState()
+                    onDismiss()
+                },
+                onScanLocalMusic = onScanLocalMusic?.let { action ->
+                    {
+                        action()
+                        onDismiss()
+                    }
+                },
+                onImportLocalAudioFolder = onImportLocalAudioFolder?.let { action ->
+                    { uri ->
+                        action(uri)
+                        onDismiss()
+                    }
+                },
+                onImportLocalAudioFiles = onImportLocalAudioFiles?.let { action ->
+                    { uris ->
+                        action(uris)
+                        onDismiss()
+                    }
+                },
+                onShowMessage = onShowMessage,
+            )
+        }
+    }
+}
+
+@Composable
+fun SpotifyImportContent(
+    spotifySession: SpotifySessionState,
+    importState: ImportUiState,
+    onOpenSpotifySignIn: () -> Unit,
+    onRefreshPlaylists: () -> Unit,
+    onDisconnectSpotify: () -> Unit,
+    onImportSelectedPlaylists: (Set<String>) -> Unit,
+    onImportLink: (String) -> Unit,
+    onImportFile: (Uri) -> Unit,
+    onCancelImport: () -> Unit,
+    onRetryImport: () -> Unit,
+    onClearImportState: () -> Unit,
+    onOpenImportedPlaylist: (String) -> Unit = {},
+    onDoneAfterImport: () -> Unit = onClearImportState,
+    onScanLocalMusic: (() -> Unit)? = null,
+    onImportLocalAudioFolder: ((Uri) -> Unit)? = null,
+    onImportLocalAudioFiles: ((List<Uri>) -> Unit)? = null,
+    onShowMessage: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var linkInput by remember { mutableStateOf("") }
+    var showLinkAndFileSection by remember { mutableStateOf(false) }
+    var showLocalMusicSection by remember { mutableStateOf(false) }
+    var localPermissionDenied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(spotifySession.playlists) {
+        val validIds = spotifySession.playlists.map { it.id }.toSet()
+        selectedIds = selectedIds.intersect(validIds)
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                onImportFile(uri)
+            }
+        },
+    )
+
+    val audioScanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                localPermissionDenied = false
+                onScanLocalMusic?.invoke()
+            } else {
+                localPermissionDenied = true
+            }
+        },
+    )
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+        onResult = { uri ->
+            if (uri != null) onImportLocalAudioFolder?.invoke(uri)
+        },
+    )
+
+    val localAudioFilesPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) onImportLocalAudioFiles?.invoke(uris)
+        },
+    )
+
+    val hasActiveOrFinishedImport = importState.isImporting ||
+        importState.statusMessage != null ||
+        importState.importedCount > 0 ||
+        importState.skippedDuplicates > 0 ||
+        importState.unmatchedTracks.isNotEmpty()
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (hasActiveOrFinishedImport) {
+            ImportProgressAndResultSection(
+                importState = importState,
+                onCancelImport = onCancelImport,
+                onRetryImport = onRetryImport,
+                onDone = onDoneAfterImport,
+                onOpenPlaylist = onOpenImportedPlaylist,
+                onCopyUnmatched = {
+                    val text = importState.unmatchedTracks.joinToString("\n") { item ->
+                        buildString {
+                            append("${item.title} — ${item.artist}")
+                            if (item.playlistName.isNotBlank()) append(" (${item.playlistName})")
+                        }
+                    }
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Not found tracks", text))
+                    onShowMessage("Copied ${importState.unmatchedTracks.size} unmatched track(s)")
+                },
+            )
+            return@Column
+        }
+
+        if (spotifySession.isLoading) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF1A1A20),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 32.dp)
-                    .testTag("import_provider_sheet"),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp)),
             ) {
-                when (currentStep) {
-                    0 -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF23232A)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                            Text(
-                                text = "Select provider",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                            )
-                        }
-
-                        ImportProvider.entries.forEach { provider ->
-                            val session = providerSessions[provider] ?: ProviderSessionState(provider)
-                            val cardSubtitle = if (session.isSignedIn) {
-                                "Connected${session.userDisplayName?.let { " as $it" } ?: ""} · Tap to choose playlists"
-                            } else {
-                                provider.subtitle
-                            }
-                            ProviderSelectCard(
-                                title = provider.displayName,
-                                subtitle = cardSubtitle,
-                                connected = session.isSignedIn,
-                                isLoading = session.isLoading,
-                                iconBg = providerGradient(provider),
-                                tag = "provider_${provider.id}",
-                                onClick = {
-                                    selectedProvider = provider
-                                    selectedIds = emptySet()
-                                    onClearProviderError(provider)
-                                    if (session.isSignedIn) {
-                                        step = 2
-                                        if (session.playlists.isEmpty() && !session.isLoading) {
-                                            onRefreshProviderPlaylists(provider)
-                                        }
-                                    } else {
-                                        step = 1
-                                    }
-                                },
-                            ) {
-                                ProviderBrandLogo(provider = provider, modifier = Modifier.size(26.dp))
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(Modifier.weight(1f).height(0.6.dp).background(Color.White.copy(alpha = 0.12f)))
-                            Text("or", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E8E93))
-                            Box(Modifier.weight(1f).height(0.6.dp).background(Color.White.copy(alpha = 0.12f)))
-                        }
-
-                        ProviderSelectCard(
-                            title = "Import from a playlist link",
-                            subtitle = "Spotify, Apple Music, YouTube, Tidal, or Deezer",
-                            connected = false,
-                            isLoading = false,
-                            iconBg = Brush.linearGradient(listOf(Color(0xFF282832), Color(0xFF1E1E26))),
-                            tag = "provider_link_import",
-                            onClick = { step = 3 },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        ProviderSelectCard(
-                            title = "Scan local music",
-                            subtitle = "Device MediaStore, folders, or MP3 / FLAC / WAV",
-                            connected = false,
-                            isLoading = false,
-                            iconBg = Brush.linearGradient(listOf(Color(0xFF263038), Color(0xFF1A2229))),
-                            tag = "provider_local_music",
-                            onClick = { step = 4 },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LibraryMusic,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        Spacer(Modifier.height(2.dp))
-                        SheetSecondaryButton(label = "Close", tag = "import_sheet_cancel", onClick = onDismiss)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 42.dp, horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    CircularProgressIndicator(color = SpotifyGreen)
+                    Text(
+                        text = "Loading your Spotify playlists...",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "Verifying your Spotify session and fetching all playlists.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9E9EA8),
+                    )
+                }
+            }
+        } else if (spotifySession.isSignedIn) {
+            // Signed-in Header + Picker
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(SpotifyGreen),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SpotifyBrandIcon(modifier = Modifier.size(20.dp))
                     }
-
-                    1 -> {
-                        // Uniform Consumer Setup Screen for ALL 4 Providers — Zero Developer Inputs
-                        ProviderHeaderRow(provider = selectedProvider, title = "${selectedProvider.displayName} setup")
-
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "You will log in to your account. We never see your password. A web page will open.",
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            text = spotifySession.displayName?.takeIf { it.isNotBlank() } ?: "Spotify Connected",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        val metaBadge = listOfNotNull(
+                            spotifySession.planLabel?.takeIf { it.isNotBlank() },
+                            spotifySession.region?.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ").ifBlank { spotifySession.accountLabel ?: "Signed in" }
                         Text(
-                            text = "Sign in on ${selectedProvider.displayName}'s own page. Once you're in, the page closes and your playlists show up here.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = metaBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SpotifyGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onRefreshPlaylists,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("spotify_refresh_playlists"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh playlists",
+                            tint = Color.White,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            selectedIds = emptySet()
+                            onDisconnectSpotify()
+                        },
+                        modifier = Modifier.testTag("spotify_disconnect_button"),
+                    ) {
+                        Text("Disconnect", color = Color(0xFF9E9EA8))
+                    }
+                }
+            }
+
+            if (!spotifySession.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF241B1D),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                ) {
+                    Text(
+                        text = spotifySession.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFB4B4),
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            if (spotifySession.playlists.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF1A1A20),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "No playlists loaded from this Spotify account yet.",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFF9E9EA8),
                         )
-
-                        if (activeSession.isLoading) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF1B1B22),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                                    Text(
-                                        text = "Connecting to ${selectedProvider.displayName}...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White,
-                                    )
-                                }
-                            }
+                        OutlinedButton(
+                            onClick = onRefreshPlaylists,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Try loading again")
                         }
-
-                        if (!activeSession.errorMessage.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF241B1D),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = activeSession.errorMessage,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFFFB4B4),
-                                    )
-                                    Text(
-                                        text = "Import from a playlist link instead →",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier
-                                            .clickable {
-                                                onClearProviderError(selectedProvider)
-                                                step = 3
-                                            }
-                                            .padding(top = 2.dp)
-                                            .testTag("provider_error_link_fallback"),
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(6.dp))
-
-                        SheetPrimaryButton(
-                            label = "Open sign-in",
-                            enabled = !activeSession.isLoading,
-                            tag = "provider_open_signin_button",
-                            onClick = {
-                                when (val launch = onLaunchProviderAuth(selectedProvider)) {
-                                    is ProviderAuthLaunch.AppleMusicKit -> {
-                                        appleMusicDevTokenForWeb = launch.developerToken
-                                    }
-                                    else -> Unit
-                                }
-                            },
-                        )
-
-                        SheetSecondaryButton(
-                            label = "Back",
-                            tag = "provider_setup_back",
-                            onClick = {
-                                onClearProviderError(selectedProvider)
-                                step = 0
-                            },
-                        )
                     }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${spotifySession.playlists.size} collections",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF9E9EA8),
+                    )
+                    Text(
+                        text = if (selectedIds.size == spotifySession.playlists.size) "Deselect all" else "Select all",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                selectedIds = if (selectedIds.size == spotifySession.playlists.size) {
+                                    emptySet()
+                                } else {
+                                    spotifySession.playlists.map { it.id }.toSet()
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("spotify_select_all"),
+                    )
+                }
 
-                    2 -> {
-                        // Uniform Playlist Selector for Spotify, Apple Music, YouTube Music, and Tidal
-                        ProviderHeaderRow(provider = selectedProvider, title = "What to import")
-
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    spotifySession.playlists.chunked(2).forEach { rowPair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = "Signed in as ${activeSession.userDisplayName ?: selectedProvider.displayName}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = providerAccent(selectedProvider),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { onRefreshProviderPlaylists(selectedProvider) },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Refresh,
-                                        contentDescription = "Refresh playlists",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                                TextButton(
+                            rowPair.forEach { playlist ->
+                                SpotifyPlaylistGridCard(
+                                    playlist = playlist,
+                                    isSelected = playlist.id in selectedIds,
                                     onClick = {
-                                        onDisconnectProvider(selectedProvider)
-                                        selectedIds = emptySet()
-                                        step = 1
+                                        selectedIds = if (playlist.id in selectedIds) {
+                                            selectedIds - playlist.id
+                                        } else {
+                                            selectedIds + playlist.id
+                                        }
                                     },
-                                    modifier = Modifier.testTag("provider_disconnect_button"),
-                                ) {
-                                    Text("Disconnect", color = Color(0xFF9E9EA8))
-                                }
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
+                            if (rowPair.size == 1) Spacer(Modifier.weight(1f))
                         }
+                    }
+                }
 
-                        if (!activeSession.errorMessage.isNullOrBlank()) {
+                Button(
+                    onClick = { onImportSelectedPlaylists(selectedIds) },
+                    enabled = selectedIds.isNotEmpty(),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                        disabledContainerColor = Color(0xFF24242B),
+                        disabledContentColor = Color(0xFF7E7E88),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("spotify_import_selected_button"),
+                ) {
+                    Text(
+                        text = if (selectedIds.isNotEmpty()) {
+                            "Import ${selectedIds.size} selected"
+                        } else {
+                            "Choose playlists to import"
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+            }
+        } else {
+            // Signed Out / Expired Spotify Hero Card
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xFF19191F),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(SpotifyGreen),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SpotifyBrandIcon(modifier = Modifier.size(26.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = activeSession.errorMessage,
+                                text = "Import from Spotify",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                            Text(
+                                text = "Bring your playlists & Liked Songs",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                color = Color(0xFF9E9EA8),
                             )
                         }
-
-                        if (activeSession.isLoading) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(170.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(color = Color.White)
-                            }
-                        } else if (activeSession.playlists.isEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFF1B1B22),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = "No playlists found in this ${selectedProvider.displayName} account yet. Tap refresh or import via link.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFF8E8E93),
-                                    modifier = Modifier.padding(18.dp),
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${activeSession.playlists.size} collections",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF8E8E93),
-                                )
-                                Text(
-                                    text = if (selectedIds.size == activeSession.playlists.size) "Deselect all" else "Select all",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .clickable {
-                                            selectedIds = if (selectedIds.size == activeSession.playlists.size) {
-                                                emptySet()
-                                            } else {
-                                                activeSession.playlists.map { it.id }.toSet()
-                                            }
-                                        }
-                                        .padding(4.dp)
-                                        .testTag("provider_select_all"),
-                                )
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 320.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                activeSession.playlists.chunked(2).forEach { rowPair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        rowPair.forEach { pl ->
-                                            val isSelected = selectedIds.contains(pl.id)
-                                            Surface(
-                                                shape = RoundedCornerShape(18.dp),
-                                                color = Color(0xFF1C1C22),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .border(
-                                                        width = if (isSelected) 1.5.dp else 0.7.dp,
-                                                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.08f),
-                                                        shape = RoundedCornerShape(18.dp),
-                                                    )
-                                                    .clip(RoundedCornerShape(18.dp))
-                                                    .clickable {
-                                                        selectedIds = if (isSelected) selectedIds - pl.id else selectedIds + pl.id
-                                                    }
-                                                    .testTag("playlist_pick_${pl.id}"),
-                                            ) {
-                                                Box(modifier = Modifier.padding(10.dp)) {
-                                                    Column {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(96.dp)
-                                                                .clip(RoundedCornerShape(12.dp))
-                                                                .background(Color(0xFF282830)),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            if (pl.isLikedCollection) {
-                                                                Icon(
-                                                                    imageVector = Icons.Rounded.Favorite,
-                                                                    contentDescription = pl.name,
-                                                                    tint = providerAccent(selectedProvider),
-                                                                    modifier = Modifier.size(36.dp),
-                                                                )
-                                                            } else if (pl.artworkUrl.isNotBlank()) {
-                                                                TrackArtwork(
-                                                                    artworkUrl = pl.artworkUrl,
-                                                                    contentDescription = pl.name,
-                                                                    size = 96.dp,
-                                                                    cornerRadius = 12.dp,
-                                                                    modifier = Modifier.fillMaxWidth(),
-                                                                )
-                                                            } else {
-                                                                Icon(
-                                                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                                                    contentDescription = pl.name,
-                                                                    tint = Color(0xFF8E8E93),
-                                                                    modifier = Modifier.size(36.dp),
-                                                                )
-                                                            }
-                                                        }
-                                                        Spacer(Modifier.height(8.dp))
-                                                        Text(
-                                                            text = pl.name,
-                                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                                            color = Color.White,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                        Text(
-                                                            text = buildString {
-                                                                append("${pl.trackCount} songs")
-                                                                if (pl.ownerName.isNotBlank()) append(" · ${pl.ownerName}")
-                                                            },
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = Color(0xFF8E8E93),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
-                                                    if (isSelected) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopEnd)
-                                                                .padding(4.dp)
-                                                                .size(24.dp)
-                                                                .clip(CircleShape)
-                                                                .background(Color.White),
-                                                            contentAlignment = Alignment.Center,
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Check,
-                                                                contentDescription = "Selected",
-                                                                tint = Color.Black,
-                                                                modifier = Modifier.size(16.dp),
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (rowPair.size == 1) Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-
-                        SheetPrimaryButton(
-                            label = if (selectedIds.isNotEmpty()) "Import ${selectedIds.size}" else "Choose what to import",
-                            enabled = selectedIds.isNotEmpty() && !activeSession.isLoading,
-                            tag = "provider_import_selected_button",
-                            onClick = {
-                                onImportProviderPlaylists(selectedProvider, selectedIds)
-                                onDismiss()
-                            },
-                        )
-                        SheetSecondaryButton(label = "Back", tag = "provider_picker_back", onClick = { step = 0 })
                     }
 
-                    3 -> {
+                    Text(
+                        text = "Sign in on Spotify's own page. Your password stays with Spotify and your playlists are imported straight to your library.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFB4B4BC),
+                    )
+
+                    if (!spotifySession.errorMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF241B1D),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        ) {
+                            Text(
+                                text = spotifySession.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFFB4B4),
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onOpenSpotifySignIn,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SpotifyGreen,
+                            contentColor = Color(0xFF06130A),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("spotify_signin_button"),
+                    ) {
                         Text(
-                            text = "Import from a playlist link",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            text = if (spotifySession.isExpired) "Sign in to Spotify again" else "Sign in with Spotify",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Collapsible Public Link / CSV / M3U import section
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF18181D),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showLinkAndFileSection = !showLinkAndFileSection }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("spotify_link_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Or import a Spotify link / CSV / M3U",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                         )
                         Text(
-                            text = "Paste a public playlist link from Spotify, Apple Music, YouTube Music, Tidal, or Deezer — or pick a CSV / M3U file.",
+                            text = "Public playlist link or exported track list file",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF8E8E93),
                         )
+                    }
+                    Icon(
+                        imageVector = if (showLinkAndFileSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = Color(0xFF9E9EA8),
+                    )
+                }
+
+                AnimatedVisibility(visible = showLinkAndFileSection) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
                         OutlinedTextField(
                             value = linkInput,
                             onValueChange = { linkInput = it },
                             placeholder = { Text("https://open.spotify.com/playlist/...") },
                             singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("import_link_input"),
                         )
                         Button(
-                            onClick = {
-                                onImportLink(linkInput)
-                                onDismiss()
-                            },
-                            enabled = linkInput.isNotBlank() && !importState.isImporting,
+                            onClick = { onImportLink(linkInput.trim()) },
+                            enabled = linkInput.isNotBlank(),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black,
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(48.dp)
                                 .testTag("import_link_submit"),
                         ) {
-                            if (importState.isImporting) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text("Import Playlist")
+                            Text("Import Playlist Link", fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = { filePicker.launch(arrayOf("text/*", "audio/x-mpegurl", "*/*")) },
-                            enabled = !importState.isImporting,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(46.dp)
                                 .testTag("import_file_button"),
                         ) {
                             Text("Choose CSV / M3U File")
                         }
-                        if (importState.isImporting && importState.total > 0) {
-                            LinearProgressIndicator(
-                                progress = { (importState.processed.toFloat() / importState.total).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        if (importState.statusMessage != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = importState.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (importState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (importState.isError && importState.canRetry) {
-                                    TextButton(
-                                        onClick = {
-                                            onRetryImport()
-                                            onDismiss()
-                                        },
-                                        modifier = Modifier.testTag("import_sheet_retry"),
-                                    ) {
-                                        Text("Retry")
-                                    }
-                                }
-                            }
-                        }
-                        SheetSecondaryButton(label = "Back", tag = "import_link_back", onClick = { step = 0 })
                     }
+                }
+            }
+        }
 
-                    4 -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF232C34)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LibraryMusic,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
+        // Optional Local Music section (shown when handlers are wired in Library/Settings sheet)
+        if (onScanLocalMusic != null && onImportLocalAudioFolder != null && onImportLocalAudioFiles != null) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF18181D),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showLocalMusicSection = !showLocalMusicSection }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("local_music_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Scan local music",
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                text = "Scan local audio files",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = Color.White,
                             )
+                            Text(
+                                text = "Device MediaStore, folders, or MP3 / FLAC / WAV",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF8E8E93),
+                            )
                         }
-                        Text(
-                            text = "Scan your device storage automatically or choose a music folder or individual MP3, FLAC, AAC, M4A, WAV, OGG, or OPUS files.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF9E9EA8),
+                        Icon(
+                            imageVector = if (showLocalMusicSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = Color(0xFF9E9EA8),
                         )
+                    }
 
-                        if (localPermissionDenied) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF241B1D),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
-                            ) {
+                    AnimatedVisibility(visible = showLocalMusicSection) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                            if (localPermissionDenied) {
                                 Text(
-                                    text = "Audio permission was declined. You can still pick a music folder or files below without granting full storage access.",
+                                    text = "Audio permission declined. You can still pick a folder or files below.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFFFFB4B4),
-                                    modifier = Modifier.padding(12.dp),
                                 )
                             }
-                        }
-
-                        ProviderSelectCard(
-                            title = "Scan device music",
-                            subtitle = "Read audio library from MediaStore & keep it synced",
-                            connected = false,
-                            isLoading = false,
-                            iconBg = Brush.linearGradient(listOf(Color(0xFF263038), Color(0xFF1A2229))),
-                            tag = "local_scan_mediastore",
-                            onClick = {
-                                if (LocalAudioImporter.hasAudioScanPermission(context)) {
-                                    localPermissionDenied = false
-                                    onScanLocalMusic()
-                                    onDismiss()
-                                } else {
-                                    audioScanPermissionLauncher.launch(LocalAudioImporter.requiredAudioPermission())
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LibraryMusic,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        ProviderSelectCard(
-                            title = "Choose music folder",
-                            subtitle = "Scan an entire folder & subfolders (no extra permission)",
-                            connected = false,
-                            isLoading = false,
-                            iconBg = Brush.linearGradient(listOf(Color(0xFF282832), Color(0xFF1E1E26))),
-                            tag = "local_scan_folder",
-                            onClick = { folderPicker.launch(null) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        ProviderSelectCard(
-                            title = "Pick audio files",
-                            subtitle = "Select specific MP3, FLAC, M4A, or WAV tracks",
-                            connected = false,
-                            isLoading = false,
-                            iconBg = Brush.linearGradient(listOf(Color(0xFF282832), Color(0xFF1E1E26))),
-                            tag = "local_pick_files",
-                            onClick = { localAudioFilesPicker.launch(arrayOf("audio/*")) },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AudioFile,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-
-                        SheetSecondaryButton(label = "Back", tag = "local_import_back", onClick = { step = 0 })
-                    }
-                }
-            }
-        }
-    }
-
-    // In-app Official Apple MusicKit Web Authorization Sheet (only shown when APPLE_MUSIC_DEVELOPER_TOKEN is configured)
-    appleMusicDevTokenForWeb?.let { devToken ->
-        AppleMusicKitAuthDialog(
-            developerToken = devToken,
-            onSuccess = { userToken ->
-                appleMusicDevTokenForWeb = null
-                onCompleteAppleMusicAuth(userToken)
-            },
-            onCancel = {
-                appleMusicDevTokenForWeb = null
-                onReportAppleMusicError("Apple Music sign-in cancelled.", true)
-            },
-            onError = { err ->
-                appleMusicDevTokenForWeb = null
-                onReportAppleMusicError(err, false)
-            },
-        )
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun AppleMusicKitAuthDialog(
-    developerToken: String,
-    onSuccess: (String) -> Unit,
-    onCancel: () -> Unit,
-    onError: (String) -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color(0xFF141418),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 32.dp)
-                .height(480.dp),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    ProviderHeaderRow(provider = ImportProvider.APPLE_MUSIC, title = "Sign in to Apple Music")
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
-                    }
-                }
-                AndroidView(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            webChromeClient = WebChromeClient()
-                            webViewClient = WebViewClient()
-                            addJavascriptInterface(
-                                object {
-                                    @JavascriptInterface
-                                    fun onAuthorized(token: String) {
-                                        post { onSuccess(token) }
-                                    }
-
-                                    @JavascriptInterface
-                                    fun onFailed(reason: String) {
-                                        post { onError(reason.ifBlank { "Apple Music sign-in failed." }) }
+                            LocalActionRow(
+                                icon = Icons.Rounded.LibraryMusic,
+                                title = "Scan device music",
+                                tag = "local_scan_mediastore",
+                                onClick = {
+                                    if (LocalAudioImporter.hasAudioScanPermission(context)) {
+                                        localPermissionDenied = false
+                                        onScanLocalMusic.invoke()
+                                    } else {
+                                        audioScanPermissionLauncher.launch(LocalAudioImporter.requiredAudioPermission())
                                     }
                                 },
-                                "RevenAppleBridge",
                             )
-                            val quotedToken = JSONObject.quote(developerToken)
-                            val html = """
-                                <!doctype html>
-                                <html>
-                                <head>
-                                  <meta name="viewport" content="width=device-width,initial-scale=1"/>
-                                  <script src="https://js-cdn.music.apple.com/musickit/v3/musickit.js"></script>
-                                  <style>
-                                    body { background:#141418; color:#fff; font-family:sans-serif; display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; margin:0; text-align:center; padding:24px; }
-                                    button { background:#FA243C; color:#fff; border:none; border-radius:24px; padding:14px 28px; font-size:15px; font-weight:700; margin-top:16px; }
-                                  </style>
-                                </head>
-                                <body>
-                                  <div id="status">Connecting with Apple Music...</div>
-                                  <button id="btn" style="display:none" onclick="auth()">Continue with Apple Account</button>
-                                  <script>
-                                    async function auth() {
-                                      try {
-                                        const music = await MusicKit.configure({
-                                          developerToken: $quotedToken,
-                                          app: { name: 'REVEN', build: '8.70.00' }
-                                        });
-                                        const userToken = await music.authorize();
-                                        if (userToken) RevenAppleBridge.onAuthorized(userToken);
-                                        else RevenAppleBridge.onFailed('Sign-in was cancelled.');
-                                      } catch (e) {
-                                        RevenAppleBridge.onFailed((e && e.message) ? e.message : 'Unable to authorize Apple Music.');
-                                      }
-                                    }
-                                    document.addEventListener('musickitloaded', auth);
-                                    setTimeout(function() { document.getElementById('btn').style.display='inline-block'; }, 1600);
-                                  </script>
-                                </body>
-                                </html>
-                            """.trimIndent()
-                            loadDataWithBaseURL("https://music.apple.com", html, "text/html", "UTF-8", null)
+                            LocalActionRow(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = "Choose music folder",
+                                tag = "local_scan_folder",
+                                onClick = { folderPicker.launch(null) },
+                            )
+                            LocalActionRow(
+                                icon = Icons.Rounded.AudioFile,
+                                title = "Pick audio files",
+                                tag = "local_pick_files",
+                                onClick = { localAudioFilesPicker.launch(arrayOf("audio/*")) },
+                            )
                         }
-                    },
-                )
+                    }
+                }
             }
         }
     }
 }
 
-fun providerGradient(provider: ImportProvider): Brush = when (provider) {
-    ImportProvider.SPOTIFY -> Brush.linearGradient(listOf(Color(0xFF1DB954), Color(0xFF159B43)))
-    ImportProvider.APPLE_MUSIC -> Brush.linearGradient(listOf(Color(0xFFFA243C), Color(0xFFE0185A)))
-    ImportProvider.YOUTUBE_MUSIC -> Brush.linearGradient(listOf(Color(0xFFFF1A1A), Color(0xFFCC0000)))
-    ImportProvider.TIDAL -> Brush.linearGradient(listOf(Color(0xFF101014), Color(0xFF000000)))
-}
-
-fun providerAccent(provider: ImportProvider): Color = when (provider) {
-    ImportProvider.SPOTIFY -> Color(0xFF1DB954)
-    ImportProvider.APPLE_MUSIC -> Color(0xFFFA243C)
-    ImportProvider.YOUTUBE_MUSIC -> Color(0xFFFF3B30)
-    ImportProvider.TIDAL -> Color.White
-}
-
 @Composable
-fun ProviderBrandLogo(provider: ImportProvider, modifier: Modifier = Modifier) {
-    when (provider) {
-        ImportProvider.SPOTIFY -> SpotifyBrandIcon(modifier)
-        ImportProvider.APPLE_MUSIC -> AppleMusicBrandIcon(modifier)
-        ImportProvider.YOUTUBE_MUSIC -> YouTubeMusicBrandIcon(modifier)
-        ImportProvider.TIDAL -> TidalBrandIcon(modifier)
-    }
-}
-
-@Composable
-private fun ProviderHeaderRow(provider: ImportProvider, title: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(providerGradient(provider)),
-            contentAlignment = Alignment.Center,
-        ) {
-            ProviderBrandLogo(provider = provider, modifier = Modifier.size(18.dp))
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun ProviderSelectCard(
-    title: String,
-    subtitle: String,
-    connected: Boolean,
-    isLoading: Boolean,
-    iconBg: Brush,
-    tag: String,
+private fun SpotifyPlaylistGridCard(
+    playlist: SpotifyPlaylistSummary,
+    isSelected: Boolean,
     onClick: () -> Unit,
-    iconContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
-        label = "provider_card_press",
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "playlist_card_press",
     )
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF1B1B20),
-        modifier = Modifier
-            .fillMaxWidth()
+        color = Color(0xFF1C1C22),
+        modifier = modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .border(
-                width = 0.7.dp,
-                color = if (connected) Color(0xFF1DB954).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                width = if (isSelected) 1.6.dp else 0.7.dp,
+                color = if (isSelected) SpotifyGreen else Color.White.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(18.dp),
             )
             .clip(RoundedCornerShape(18.dp))
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .testTag(tag),
+            .testTag("spotify_playlist_${playlist.id}"),
     ) {
-        Row(
+        Box(modifier = Modifier.padding(10.dp)) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (playlist.isLikedCollection) {
+                                Brush.linearGradient(listOf(Color(0xFF392B7B), Color(0xFF1B1B24)))
+                            } else {
+                                Brush.linearGradient(listOf(Color(0xFF282830), Color(0xFF1D1D24)))
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (playlist.isLikedCollection) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = playlist.name,
+                            tint = SpotifyGreen,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    } else if (playlist.artworkUrl.isNotBlank()) {
+                        TrackArtwork(
+                            artworkUrl = playlist.artworkUrl,
+                            contentDescription = playlist.name,
+                            size = 92.dp,
+                            cornerRadius = 12.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = playlist.name,
+                            tint = Color(0xFF8E8E93),
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = buildString {
+                        append("${playlist.trackCount} songs")
+                        if (playlist.ownerName.isNotBlank()) append(" · ${playlist.ownerName}")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8E8E93),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(SpotifyGreen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = Color.Black,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportProgressAndResultSection(
+    importState: ImportUiState,
+    onCancelImport: () -> Unit,
+    onRetryImport: () -> Unit,
+    onDone: () -> Unit,
+    onOpenPlaylist: (String) -> Unit,
+    onCopyUnmatched: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("spotify_import_progress_card"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF1A1A20),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp)),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                iconContent()
-            }
-            Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                    )
-                    if (connected) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xFF1DB954).copy(alpha = 0.18f),
-                        ) {
+                    when {
+                        importState.isImporting -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp,
+                                color = SpotifyGreen,
+                            )
+                        }
+                        importState.isError -> {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = "Import failed",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Import completed",
+                                tint = SpotifyGreen,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                importState.isImporting -> "Importing ${importState.playlistName.ifBlank { importState.providerName }}"
+                                importState.isError -> "Import issue"
+                                else -> "Import complete"
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = when {
+                            importState.currentLabel.isNotBlank() && importState.isImporting -> importState.currentLabel
+                            importState.statusMessage != null -> importState.statusMessage
+                            else -> importState.providerName
+                        }
+                        if (sub.isNotBlank()) {
                             Text(
-                                text = "Connected",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color(0xFF1DB954),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (importState.isError) Color(0xFFFFB4B4) else Color(0xFF9E9EA8),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8E8E93),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+
+                if (importState.isImporting) {
+                    val total = importState.total.coerceAtLeast(1)
+                    val progress = (importState.processed.toFloat() / total).coerceIn(0f, 1f)
+                    if (importState.total > 0) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = SpotifyGreen,
+                            trackColor = Color(0xFF282832),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "${importState.processed} / ${importState.total} tracks",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFA0A0AA),
+                            )
+                            Text(
+                                text = "${(progress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SpotifyGreen,
+                            )
+                        }
+                    } else {
+                        LinearProgressIndicator(
+                            color = SpotifyGreen,
+                            trackColor = Color(0xFF282832),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                        )
+                    }
+                }
+
+                // Live / Final stats chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ImportStatPill(
+                        label = "Matched",
+                        value = if (importState.isImporting) importState.matchedCount else importState.importedCount,
+                        accent = SpotifyGreen,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImportStatPill(
+                        label = "Skipped",
+                        value = importState.skippedDuplicates,
+                        accent = Color(0xFFB4B4BC),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImportStatPill(
+                        label = "Not found",
+                        value = if (importState.unmatchedTracks.isNotEmpty()) {
+                            importState.unmatchedTracks.size
+                        } else {
+                            importState.failedCount
+                        },
+                        accent = Color(0xFFFFB74D),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (importState.warnings.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF262116),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.6.dp, Color(0xFFFFB74D).copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = Color(0xFFFFB74D),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = importState.warnings.joinToString(" "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFFE0B2),
+                            )
+                        }
+                    }
+                }
             }
-            if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+        }
+
+        if (importState.unmatchedTracks.isNotEmpty() && !importState.isImporting) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF18181D),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Not found (${importState.unmatchedTracks.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                        )
+                        TextButton(
+                            onClick = onCopyUnmatched,
+                            modifier = Modifier.testTag("spotify_import_copy_unmatched"),
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy list")
+                        }
+                    }
+                    val visibleUnmatched = importState.unmatchedTracks.take(150)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        visibleUnmatched.forEach { item ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(item.artist)
+                                        if (item.playlistName.isNotBlank()) append(" · ${item.playlistName}")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E8E93),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (importState.unmatchedTracks.size > visibleUnmatched.size) {
+                            Text(
+                                text = "+ ${importState.unmatchedTracks.size - visibleUnmatched.size} more (tap Copy list to export all)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF8E8E93),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (importState.isImporting) {
+            OutlinedButton(
+                onClick = onCancelImport,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("spotify_import_cancel"),
+            ) {
+                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Stop import")
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (importState.isError && importState.canRetry) {
+                    OutlinedButton(
+                        onClick = onRetryImport,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("spotify_import_retry"),
+                    ) {
+                        Text("Retry")
+                    }
+                }
+                val plId = importState.importedPlaylistId
+                if (!plId.isNullOrBlank() && !importState.isError) {
+                    OutlinedButton(
+                        onClick = { onOpenPlaylist(plId) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("spotify_import_open_playlist"),
+                    ) {
+                        Text("Open Playlist")
+                    }
+                }
+                Button(
+                    onClick = onDone,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("spotify_import_done"),
+                ) {
+                    Text("Done", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SheetPrimaryButton(
+private fun ImportStatPill(
     label: String,
-    enabled: Boolean,
-    tag: String,
-    onClick: () -> Unit,
+    value: Int,
+    accent: Color,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = if (enabled) Color.White else Color(0xFF2A2A32),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .testTag(tag),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF141418),
+        modifier = modifier.border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = value.toString(),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = accent,
+            )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (enabled) Color.Black else Color(0xFF8E8E93),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF8E8E93),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
 @Composable
-private fun SheetSecondaryButton(
-    label: String,
+private fun LocalActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
     tag: String,
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = Color(0xFF24242A),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF141418),
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag(tag),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-            )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = Color.White)
         }
     }
 }

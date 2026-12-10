@@ -9,9 +9,11 @@ import coil.disk.DiskCache
 import coil.imageLoader
 import coil.memory.MemoryCache
 import com.example.data.local.RevenDatabase
+import com.example.data.local.SecureTokenStorage
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.remote.AudiusProvider
 import com.example.data.remote.CatalogEngine
+import com.example.data.remote.CatalogTrackSearchBackend
 import com.example.data.remote.DeezerProvider
 import com.example.data.remote.GitHubUpdateService
 import com.example.data.remote.InternetArchiveProvider
@@ -20,9 +22,10 @@ import com.example.data.remote.LocalAudioImporter
 import com.example.data.remote.LrclibLyricsProvider
 import com.example.data.remote.LyricsEngine
 import com.example.data.remote.LyricsOvhProvider
-import com.example.data.remote.MusicProviderImportManager
 import com.example.data.remote.PipedYouTubeProvider
 import com.example.data.remote.PlaylistImporter
+import com.example.data.remote.SpotifyPlaylistManager
+import com.example.data.remote.TrackMatcher
 import com.example.data.repository.RevenRepository
 import com.example.domain.model.PlaybackSettings
 import com.example.player.RevenDownloadManager
@@ -90,21 +93,34 @@ class AppContainer(private val application: Application) {
         )
     }
 
+    val secureTokenStorage: SecureTokenStorage by lazy { SecureTokenStorage(application) }
+
+    val trackMatcher: TrackMatcher by lazy {
+        TrackMatcher(
+            CatalogTrackSearchBackend(
+                jioSaavnProvider = jioSaavnProvider,
+                pipedYouTubeProvider = pipedYouTubeProvider,
+                audiusProvider = audiusProvider,
+                archiveProvider = archiveProvider,
+            ),
+        )
+    }
+
+    val spotifyPlaylistManager: SpotifyPlaylistManager by lazy {
+        SpotifyPlaylistManager(
+            storage = secureTokenStorage,
+            okHttpClient = okHttpClient,
+        )
+    }
+
     val playlistImporter: PlaylistImporter by lazy {
         PlaylistImporter(
             context = application,
             okHttpClient = okHttpClient,
-            catalogEngine = catalogEngine,
+            spotifyPlaylistManager = spotifyPlaylistManager,
+            trackMatcher = trackMatcher,
             deezerProvider = deezerProvider,
             pipedYouTubeProvider = pipedYouTubeProvider,
-        )
-    }
-
-    val providerImportManager: MusicProviderImportManager by lazy {
-        MusicProviderImportManager(
-            context = application,
-            okHttpClient = okHttpClient,
-            catalogEngine = catalogEngine,
         )
     }
 

@@ -18,7 +18,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         frameRateCapController = FrameRateCapController(this).also { it.attach() }
-        handleIncomingIntent(intent)
         setContent {
             RevenApp(viewModel = viewModel)
         }
@@ -31,24 +30,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingIntent(intent)
-    }
-
     override fun onDestroy() {
         frameRateCapController?.detach()
         frameRateCapController = null
         super.onDestroy()
-    }
-
-    private fun handleIncomingIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme.equals("reven", ignoreCase = true) &&
-            data.host.equals("callback", ignoreCase = true)
-        ) {
-            viewModel.handleOAuthCallback(data)
-        }
     }
 }

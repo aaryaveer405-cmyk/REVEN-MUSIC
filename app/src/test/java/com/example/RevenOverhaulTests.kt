@@ -2,19 +2,17 @@ package com.example
 
 import android.app.Application
 import android.content.Context
-import android.net.Uri
 import android.util.Base64
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.RevenDatabase
+import com.example.data.local.SecureTokenStorage
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.toEntity
-import com.example.data.remote.CatalogEngine
-import com.example.data.remote.ImportProvider
-import com.example.data.remote.MusicProviderImportManager
-import com.example.data.remote.ProviderAuthCallbackResult
-import com.example.data.remote.ProviderAuthLaunch
-import com.example.data.remote.ProviderOAuthUtils
+import com.example.data.remote.SpotifyHttpClient
+import com.example.data.remote.SpotifyHttpResponse
+import com.example.data.remote.SpotifyPlaylistManager
+import com.example.data.remote.SpotifyPlaylistSummary
 import com.example.data.repository.RevenRepository
 import com.example.domain.model.Track
 import kotlinx.coroutines.flow.first
@@ -29,7 +27,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.security.MessageDigest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -56,6 +53,7 @@ class RevenOverhaulTests {
     @After
     fun tearDown() {
         db.close()
+        app.getSharedPreferences("reven_secure_spotify_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("reven_provider_tokens_v2", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("reven_fast_prefs", Context.MODE_PRIVATE).edit().clear().commit()
     }
@@ -104,77 +102,155 @@ class RevenOverhaulTests {
     }
 
     @Test
-    fun `all four music providers support distinct auth flows without exposing user developer inputs`() = runBlocking {
-        val verifier = ProviderOAuthUtils.generateCodeVerifier()
-        val challenge = ProviderOAuthUtils.generateCodeChallengeS256(verifier)
-        val expectedDigest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-        val expectedChallenge = Base64.encodeToString(expectedDigest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        assertEquals(expectedChallenge, challenge)
+    fun `spotify manager rejects anonymous tokens, verifies user session, and clears credentials on disconnect`() = runBlocking {
+        val storage = SecureTokenStorage(app)
+        val fakeClient = SpotifyHttpClient { req ->
+            when {
+                req.url.startsWith("https://api.spotify.com/v1/me/tracks") ->
+                    SpotifyHttpResponse(200, """{"total":24}""")
+                req.url.startsWith("https://api.spotify.com/v1/me/playlists") ->
+                    SpotifyHttpResponse(200, """{"items":[{"id":"pl_1","name":"Night Drive","owner":{"display_name":"Aarya"},"tracks":{"total":210},"images":[{"url":"https://img.example/pl1.jpg","width":640}]}],"next":null}""")
+                req.url.startsWith("https://api.spotify.com/v1/me") ->
+                    SpotifyHttpResponse(200, """{"id":"aarya_42","display_name":"Aarya","country":"IN","product":"premium","images":[{"url":"https://img.example/u.jpg","width":300}]}""")
+                else -> SpotifyHttpResponse(404, "{}")
+            }
+        }
+        val manager = SpotifyPlaylistManager(storage, fakeClient)
 
-        assertEquals(ImportProvider.SPOTIFY, ProviderOAuthUtils.detectProviderFromCallbackUri(Uri.parse(ProviderOAuthUtils.REDIRECT_SPOTIFY)))
-        assertEquals(ImportProvider.YOUTUBE_MUSIC, ProviderOAuthUtils.detectProviderFromCallbackUri(Uri.parse(ProviderOAuthUtils.REDIRECT_YOUTUBE)))
-        assertEquals(ImportProvider.TIDAL, ProviderOAuthUtils.detectProviderFromCallbackUri(Uri.parse(ProviderOAuthUtils.REDIRECT_TIDAL)))
-
-        val engine = CatalogEngine(
-            com.example.data.remote.JioSaavnProvider(OkHttpClient()),
-            com.example.data.remote.AudiusProvider(OkHttpClient()),
-            com.example.data.remote.DeezerProvider(OkHttpClient()),
-            com.example.data.remote.PipedYouTubeProvider(OkHttpClient()),
-            com.example.data.remote.InternetArchiveProvider(OkHttpClient()),
-            com.example.data.remote.ItunesMetadataProvider(OkHttpClient()),
-            db.trackDao(),
+        // Anonymous token must be rejected
+        assertFalse(
+            manager.onCaptureHeader(
+                SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN,
+                """{"token":"anon_tok_12345678901234567890","anonymous":true}""",
+                "https://open.spotify.com/",
+            ),
         )
+        assertFalse(manager.hasConfirmedSession())
 
-        // Placeholder credentials honestly return Unavailable without crashing or faking login
-        val unconfiguredManager = MusicProviderImportManager(
-            context = app,
-            okHttpClient = OkHttpClient(),
-            catalogEngine = engine,
-            spotifyClientId = "SPOTIFY_CLIENT_ID_PLACEHOLDER",
-            appleMusicDeveloperToken = "APPLE_MUSIC_DEVELOPER_TOKEN_PLACEHOLDER",
-            googleOAuthClientId = "GOOGLE_OAUTH_CLIENT_ID_PLACEHOLDER",
-            tidalClientId = "TIDAL_CLIENT_ID_PLACEHOLDER",
+        // Verified user token + sp_dc cookie succeeds
+        assertTrue(
+            manager.onCaptureHeader(
+                SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN,
+                """{"token":"user_tok_12345678901234567890","clientId":"cid_1","anonymous":false}""",
+                "https://open.spotify.com/",
+            ),
         )
-        ImportProvider.entries.forEach { provider ->
-            assertFalse(unconfiguredManager.isProviderConfigured(provider))
-            assertTrue(unconfiguredManager.beginSignIn(provider) is ProviderAuthLaunch.Unavailable)
+        assertTrue(manager.updateSpDcFromCookieString("sp_t=abc; sp_dc=valid_sp_dc_cookie_value_123456; path=/"))
+        assertTrue(manager.hasConfirmedSession())
+
+        val state = manager.verifyAndLoadPlaylists()
+        assertTrue(state.isSignedIn)
+        assertEquals("Aarya", state.displayName)
+        assertEquals("IN", state.region)
+        assertEquals("Premium", state.planLabel)
+        assertEquals(2, state.playlists.size)
+        assertEquals(SpotifyPlaylistManager.LIKED_COLLECTION_ID, state.playlists[0].id)
+        assertEquals(24, state.playlists[0].trackCount)
+        assertEquals("pl_1", state.playlists[1].id)
+        assertEquals(210, state.playlists[1].trackCount)
+
+        manager.disconnect()
+        assertFalse(manager.isSignedIn())
+        assertFalse(manager.hasConfirmedSession())
+        assertTrue(manager.sessionState.value.playlists.isEmpty())
+    }
+
+    @Test
+    fun `spotify manager fetches over 200 tracks across multi-page web api and handles 403 items fallback`() = runBlocking {
+        val storage = SecureTokenStorage(app)
+        fun buildItemsJson(start: Int, count: Int): String = (start until (start + count)).joinToString(",") { idx ->
+            """{"added_at":"2026-01-01T00:00:00Z","track":{"id":"trk_$idx","type":"track","name":"Song $idx","duration_ms":195000,"artists":[{"name":"Artist $idx"}],"album":{"name":"Album $idx","images":[{"url":"https://img/$idx.jpg","width":640}]},"external_ids":{"isrc":"USRC00000$idx"}}}"""
         }
 
-        // Configured developer credentials launch distinct official provider flows
-        val configuredManager = MusicProviderImportManager(
-            context = app,
-            okHttpClient = OkHttpClient(),
-            catalogEngine = engine,
-            spotifyClientId = "sp_client_123",
-            appleMusicDeveloperToken = "am_jwt_456",
-            googleOAuthClientId = "yt_client_789",
-            tidalClientId = "td_client_000",
+        val page0 = """{"items":[${buildItemsJson(0, 100)}],"next":"https://api.spotify.com/v1/playlists/pl_big/items?offset=100"}"""
+        val page1 = """{"items":[${buildItemsJson(100, 100)}],"next":"https://api.spotify.com/v1/playlists/pl_big/items?offset=200"}"""
+        val page2 = """{"items":[${buildItemsJson(200, 25)}],"next":null}"""
+
+        val fakeClient = SpotifyHttpClient { req ->
+            when {
+                req.url.contains("/playlists/pl_big/tracks") -> SpotifyHttpResponse(403, """{"error":{"status":403}}""")
+                req.url.contains("/playlists/pl_big/items?offset=200") -> SpotifyHttpResponse(200, page2)
+                req.url.contains("/playlists/pl_big/items?offset=100") -> SpotifyHttpResponse(200, page1)
+                req.url.contains("/playlists/pl_big/items") -> SpotifyHttpResponse(200, page0)
+                req.url.startsWith("https://api.spotify.com/v1/me") -> SpotifyHttpResponse(200, """{"id":"u1","display_name":"Tester"}""")
+                else -> SpotifyHttpResponse(404, "{}")
+            }
+        }
+        val manager = SpotifyPlaylistManager(storage, fakeClient)
+        manager.onCaptureHeader(
+            SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN,
+            """{"token":"user_tok_98765432109876543210","anonymous":false}""",
+            "https://open.spotify.com/",
         )
-        val spLaunch = configuredManager.beginSignIn(ImportProvider.SPOTIFY) as ProviderAuthLaunch.BrowserIntent
-        assertTrue(spLaunch.intent.data.toString().contains("accounts.spotify.com/authorize"))
 
-        val amLaunch = configuredManager.beginSignIn(ImportProvider.APPLE_MUSIC) as ProviderAuthLaunch.AppleMusicKit
-        assertEquals("am_jwt_456", amLaunch.developerToken)
-
-        val ytLaunch = configuredManager.beginSignIn(ImportProvider.YOUTUBE_MUSIC) as ProviderAuthLaunch.BrowserIntent
-        assertTrue(ytLaunch.intent.data.toString().contains("accounts.google.com/o/oauth2/v2/auth"))
-
-        val tdLaunch = configuredManager.beginSignIn(ImportProvider.TIDAL) as ProviderAuthLaunch.BrowserIntent
-        assertTrue(tdLaunch.intent.data.toString().contains("login.tidal.com/authorize"))
-
-        // Cancellation & CSRF mismatch handling per provider
-        val cancelResult = configuredManager.handleOAuthCallback(
-            Uri.parse("reven://callback/youtube?error=access_denied")
+        val tracks = manager.fetchPlaylistTracks(
+            SpotifyPlaylistSummary(id = "pl_big", name = "Mega Mix 225", trackCount = 225),
         )
-        assertTrue(cancelResult is ProviderAuthCallbackResult.Cancelled)
-        assertEquals(ImportProvider.YOUTUBE_MUSIC, (cancelResult as ProviderAuthCallbackResult.Cancelled).provider)
+        assertEquals(225, tracks.size)
+        assertEquals("Song 0", tracks.first().title)
+        assertEquals("Song 224", tracks.last().title)
+        assertEquals("USRC00000224", tracks.last().isrc)
+    }
 
-        configuredManager.beginSignIn(ImportProvider.TIDAL)
-        val csrfMismatch = configuredManager.handleOAuthCallback(
-            Uri.parse("reven://callback/tidal?code=code_123&state=bad_state")
+    @Test
+    fun `spotify manager extracts playlists via pathfinder graphql and public embed initial state`() = runBlocking {
+        val storage = SecureTokenStorage(app)
+        val embedStateJson = """{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Embed Vibes","subtitle":"Curator","coverArt":{"sources":[{"url":"https://img/embed.jpg","width":640}]},"trackList":[{"uid":"e1","title":"Midnight City","subtitle":"M83","duration":244000},{"uid":"e2","title":"Nightcall","subtitle":"Kavinsky","duration":258000}]}}}}}}"""
+        val b64 = Base64.encodeToString(embedStateJson.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val embedHtml = """<html><body><script id="initial-state" type="text/plain">$b64</script></body></html>"""
+
+        val pfLibraryJson = """{"data":{"me":{"libraryV3":{"totalCount":2,"items":[{"item":{"__typename":"PlaylistResponseWrapper","_uri":"spotify:playlist:pf_1","data":{"__typename":"Playlist","name":"Pathfinder List","ownerV2":{"data":{"name":"Owner"}}}},"addedAt":null}]}}}}"""
+
+        val fakeClient = SpotifyHttpClient { req ->
+            when {
+                req.url.startsWith("https://open.spotify.com/embed/playlist/") ->
+                    SpotifyHttpResponse(200, embedHtml)
+                req.url.startsWith("https://open.spotify.com/api/token") ->
+                    SpotifyHttpResponse(401, "{}")
+                req.url.contains("pathfinder") && req.url.contains("libraryV3") ->
+                    SpotifyHttpResponse(200, pfLibraryJson)
+                req.url.contains("pathfinder") ->
+                    SpotifyHttpResponse(200, pfLibraryJson)
+                else -> SpotifyHttpResponse(404, "{}")
+            }
+        }
+        val manager = SpotifyPlaylistManager(storage, fakeClient)
+        manager.onCaptureHeader(
+            SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN,
+            """{"token":"user_tok_pathfinder_1234567890","anonymous":false}""",
+            "https://open.spotify.com/",
         )
-        assertTrue(csrfMismatch is ProviderAuthCallbackResult.Error)
-        assertEquals(ImportProvider.TIDAL, (csrfMismatch as ProviderAuthCallbackResult.Error).provider)
+        manager.onCaptureHeader(
+            SpotifyPlaylistManager.HEADER_WEB_PLAYER_QUERY,
+            """{"name":"libraryV3","hash":"hash_lib_v3","url":"https://api-partner.spotify.com/pathfinder/v2/query","post":true,"guessed":false}""",
+            "https://open.spotify.com/",
+        )
+
+        val pfLists = manager.fetchPlaylists()
+        assertEquals(2, pfLists.size)
+        assertEquals(SpotifyPlaylistManager.LIKED_COLLECTION_ID, pfLists[0].id)
+        assertEquals("pf_1", pfLists[1].id)
+        assertEquals("Pathfinder List", pfLists[1].name)
+
+        val linkResolved = manager.resolvePublicLink("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")!!
+        assertEquals("Embed Vibes", linkResolved.name)
+        assertEquals(2, linkResolved.tracks.size)
+        assertEquals("Midnight City", linkResolved.tracks[0].title)
+        assertEquals("Kavinsky", linkResolved.tracks[1].artist)
+    }
+
+    @Test
+    fun `repository addLikedTracks saves imported liked songs without clobbering existing likes`() = runBlocking {
+        val existing = Track(id = "liked_1", title = "Existing Song", artist = "Artist 1", sourceProvider = "Audius")
+        repository.toggleLike(existing)
+
+        val importedA = Track(id = "liked_1", title = "Existing Song", artist = "Artist 1", sourceProvider = "Audius")
+        val importedB = Track(id = "liked_2", title = "Fresh Track", artist = "Artist 2", sourceProvider = "JioSaavn")
+        val addedCount = repository.addLikedTracks(listOf(importedA, importedB, importedB))
+        assertEquals(1, addedCount)
+
+        val liked = repository.likedTracks.first()
+        assertEquals(setOf("liked_1", "liked_2"), liked.map { it.id }.toSet())
     }
 
     @Test

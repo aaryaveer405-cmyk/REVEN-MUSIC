@@ -935,12 +935,12 @@ fun AboutAppModalSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "MIT License",
+                        text = "Licences & Attribution",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "REVEN is independently authored software licensed under the MIT License.",
+                        text = "REVEN is distributed under the GNU General Public License v3.0 (GPL-3.0) and incorporates Spotify playlist import & track matching components adapted from Mochy-Music (github.com/realidkroo/Mochy-Music). Full corresponding source code is published at github.com/aaryaveer405-cmyk/Reven.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1412,7 +1412,7 @@ fun AboutScreen(
             )
             InfoBlock(
                 title = "Open-Source & Third-Party Licences",
-                body = "Built with Jetpack Compose, AndroidX Media3 (Apache 2.0), Room (Apache 2.0), OkHttp & Retrofit (Apache 2.0), Coil (Apache 2.0), ZXing Core (Apache 2.0), Inter & Space Grotesk (SIL Open Font License). Public music & lyrics data provided respectfully via YouTube Music mirrors (Piped / Invidious), Audius, Internet Archive, iTunes Search, LRCLIB, and Lyrics.ovh.",
+                body = "REVEN is distributed as a combined work under GNU GPL v3.0 (source: https://github.com/aaryaveer405-cmyk/Reven). Built with Jetpack Compose, AndroidX Media3 (Apache 2.0), Room (Apache 2.0), OkHttp & Retrofit (Apache 2.0), Coil (Apache 2.0), ZXing Core (Apache 2.0), Inter & Space Grotesk (SIL Open Font License). Spotify session capture, playlist import, and strict track matching incorporate work adapted from Mochy-Music (https://github.com/realidkroo/Mochy-Music) under GNU GPL v3.0. Public music & lyrics data provided respectfully via YouTube Music mirrors (Piped / Invidious), Audius, Internet Archive, iTunes Search, LRCLIB, and Lyrics.ovh.",
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {

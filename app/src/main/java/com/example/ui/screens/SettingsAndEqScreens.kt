@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.RevenConfig
+import com.example.data.remote.SpotifySessionState
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.FontPreference
 import com.example.domain.model.PerformanceProfile
@@ -95,8 +96,10 @@ fun SettingsScreen(
     deviceCapabilities: DeviceCapabilities = DeviceCapabilities(),
     performanceConfig: ResolvedPerformanceConfig = ResolvedPerformanceConfig(),
     userAvatarUri: String? = null,
+    spotifySession: SpotifySessionState = SpotifySessionState(),
+    onOpenSpotifyImport: () -> Unit = {},
+    onDisconnectSpotify: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    onOpenImport: () -> Unit = {},
     onClearImageCache: () -> Unit = {},
     onClearTempCache: () -> Unit = {},
     onBack: () -> Unit,
@@ -285,16 +288,6 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color(0xFF9A9AA2),
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
-                            )
-                            RecommendedRow(
-                                icon = Icons.Rounded.FileUpload,
-                                title = "Bring your playlists over",
-                                subtitle = "Settings > Integrations",
-                                onClick = onOpenImport,
-                            )
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.07f),
-                                modifier = Modifier.padding(horizontal = 18.dp),
                             )
                             RecommendedRow(
                                 icon = Icons.Rounded.Headphones,
@@ -598,7 +591,7 @@ fun SettingsScreen(
             }
 
             // Integrations
-            if (matchesQuery("integrations", "import", "spotify", "youtube", "jiosaavn", "playlist")) {
+            if (matchesQuery("integrations", "spotify", "import", "playlist", "providers", "streaming", "catalogs", "audio")) {
                 item(key = "set_integrations") {
                     SettingsAccordionPill(
                         icon = Icons.Rounded.Extension,
@@ -607,17 +600,47 @@ fun SettingsScreen(
                         onToggle = { toggleSection("integrations") },
                     ) {
                         Text(
-                            text = "Stream high-quality audio via JioSaavn, YouTube Music, Audius & Internet Archive, or import public Spotify / M3U / CSV playlists.",
+                            text = "REVEN streams high-quality music seamlessly across JioSaavn, YouTube Music, Audius & Internet Archive catalogs.",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF9A9AA2),
                         )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = onOpenImport,
-                            shape = RoundedCornerShape(50),
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (spotifySession.isSignedIn) {
+                                "Spotify connected${spotifySession.displayName?.let { " as $it" } ?: ""}"
+                            } else {
+                                "Connect your Spotify account to import playlists and Liked Songs."
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (spotifySession.isSignedIn) Color(0xFF1DB954) else Color.White,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("Open Library & Importer")
+                            Button(
+                                onClick = onOpenSpotifyImport,
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF1DB954),
+                                    contentColor = Color(0xFF06130A),
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_import_spotify_button"),
+                            ) {
+                                Text("Import Spotify Playlists", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            if (spotifySession.isSignedIn) {
+                                OutlinedButton(
+                                    onClick = onDisconnectSpotify,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.testTag("settings_disconnect_spotify_button"),
+                                ) {
+                                    Text("Disconnect")
+                                }
+                            }
                         }
                     }
                 }

@@ -2,11 +2,13 @@ package com.example
 
 import com.example.data.remote.CatalogEngine
 import com.example.data.remote.GitHubReleaseParser
-import com.example.data.remote.ImportProvider
 import com.example.data.remote.JioSaavnProvider
 import com.example.data.remote.LocalAudioImporter
 import com.example.data.remote.LrcParser
-import com.example.data.remote.ProviderOAuthUtils
+import com.example.data.remote.SpotifySessionState
+import com.example.data.remote.SpotifyTrackMetadata
+import com.example.data.remote.TrackMatcher
+import com.example.data.remote.TrackSearchBackend
 import com.example.data.remote.VersionComparator
 import com.example.data.repository.RevenRepository
 import com.example.domain.model.AudioQuality
@@ -18,6 +20,7 @@ import com.example.ui.performance.DeviceCapabilities
 import com.example.ui.performance.DevicePerformanceMonitor
 import com.example.ui.performance.DeviceTier
 import com.example.ui.performance.DisplayModeInfo
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -53,17 +56,8 @@ class RevenJvmUnitTests {
     }
 
     @Test
-    fun `all four music providers have distinct redirect constants and placeholder credential checks`() {
-        assertEquals(4, ImportProvider.entries.size)
-        assertEquals("reven://callback/spotify", ProviderOAuthUtils.REDIRECT_SPOTIFY)
-        assertEquals("reven://callback/youtube", ProviderOAuthUtils.REDIRECT_YOUTUBE)
-        assertEquals("reven://callback/tidal", ProviderOAuthUtils.REDIRECT_TIDAL)
+    fun `track matcher prefers accurate version and rejects unrelated candidates without metadata spoofing`() = runBlocking {
         assertEquals("8.70.00", RevenConfig.VERSION_NAME)
-
-        assertFalse(ProviderOAuthUtils.isConfiguredCredential(""))
-        assertFalse(ProviderOAuthUtils.isConfiguredCredential("SPOTIFY_CLIENT_ID_PLACEHOLDER"))
-        assertFalse(ProviderOAuthUtils.isConfiguredCredential("MY_CUSTOM_KEY"))
-        assertTrue(ProviderOAuthUtils.isConfiguredCredential("real_client_id_12345"))
 
         val flac = Track(
             id = "ia_1",
@@ -75,6 +69,58 @@ class RevenJvmUnitTests {
         assertEquals("FLAC", flac.displayCodecBadge)
         assertTrue(VersionComparator.isNewer("8.70.01", "8.70.00"))
         assertFalse(VersionComparator.isNewer("8.70.00", "8.70.00"))
+
+        val exactTrack = Track(
+            id = "jio_1",
+            title = "Blinding Lights",
+            artist = "The Weeknd",
+            album = "After Hours",
+            durationMs = 200_000L,
+            sourceProvider = "JioSaavn",
+        )
+        val slowedRemix = Track(
+            id = "yt_remix",
+            title = "Blinding Lights (Slowed + Reverb Remix)",
+            artist = "The Weeknd",
+            durationMs = 240_000L,
+            sourceProvider = "YouTube Music",
+        )
+        val wrongArtist = Track(
+            id = "yt_wrong",
+            title = "Completely Different Track",
+            artist = "Random Creator",
+            durationMs = 200_000L,
+            sourceProvider = "YouTube Music",
+        )
+
+        val matcher = TrackMatcher(object : TrackSearchBackend {
+            override suspend fun searchTracks(query: String): List<Track> = when {
+                query.contains("Blinding Lights", ignoreCase = true) -> listOf(slowedRemix, exactTrack, wrongArtist)
+                else -> listOf(wrongArtist)
+            }
+        })
+
+        val result = matcher.resolveTracks(
+            tracks = listOf(
+                SpotifyTrackMetadata(
+                    title = "Blinding Lights (feat. Nobody)",
+                    artist = "The Weeknd",
+                    album = "After Hours",
+                    durationMs = 200_500L,
+                ),
+                SpotifyTrackMetadata(
+                    title = "Missing Track ABC",
+                    artist = "Unknown Artist XYZ",
+                    durationMs = 190_000L,
+                ),
+            ),
+            playlistName = "Test Mix",
+        )
+
+        assertEquals(listOf("jio_1"), result.resolvedTracks.map { it.id })
+        assertEquals(1, result.unmatchedTracks.size)
+        assertEquals("Missing Track ABC", result.unmatchedTracks[0].title)
+        assertEquals("Test Mix", result.unmatchedTracks[0].playlistName)
     }
 
     @Test
@@ -88,22 +134,20 @@ class RevenJvmUnitTests {
     }
 
     @Test
-    fun `provider sessions and import state default cleanly with zero fake content`() {
-        assertEquals(
-            listOf("spotify", "apple_music", "youtube_music", "tidal"),
-            ImportProvider.entries.map { it.id },
-        )
-        ImportProvider.entries.forEach { provider ->
-            val session = com.example.data.remote.ProviderSessionState(provider)
-            assertFalse(session.isSignedIn)
-            assertFalse(session.isLoading)
-            assertTrue(session.playlists.isEmpty())
-            assertEquals(null, session.errorMessage)
-        }
+    fun `spotify session and import state default cleanly with zero fake content`() {
+        val session = SpotifySessionState()
+        assertFalse(session.isSignedIn)
+        assertFalse(session.isLoading)
+        assertFalse(session.isExpired)
+        assertTrue(session.playlists.isEmpty())
+        assertEquals(null, session.errorMessage)
+
         val importState = com.example.ui.ImportUiState()
         assertFalse(importState.isImporting)
         assertEquals(0, importState.importedCount)
         assertEquals(null, importState.importedPlaylistId)
+        assertTrue(importState.unmatchedTracks.isEmpty())
+        assertTrue(importState.warnings.isEmpty())
         assertFalse(importState.canRetry)
 
         val idA = com.example.data.local.UserPreferencesRepository.generateListenerId()

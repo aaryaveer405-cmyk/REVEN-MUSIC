@@ -1,15 +1,6 @@
 package com.example.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,7 +32,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -51,14 +41,11 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,25 +66,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.example.data.remote.ImportProvider
-import com.example.data.remote.ProviderAuthLaunch
-import com.example.data.remote.ProviderSessionState
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.ListeningStats
 import com.example.domain.model.PlaybackUiState
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
-import com.example.ui.ImportUiState
-import com.example.ui.components.AppleMusicBrandIcon
-import com.example.ui.components.ImportProviderModalBottomSheet
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpotifyBrandIcon
 import com.example.ui.components.TextInputDialog
-import com.example.ui.components.TidalBrandIcon
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
-import com.example.ui.components.YouTubeMusicBrandIcon
 import com.example.ui.performance.LocalPerformanceConfig
 
 private enum class LibraryFilter(val label: String) {
@@ -108,7 +87,6 @@ private enum class LibraryFilter(val label: String) {
     SONGS("Songs"),
     PLAYLISTS("Playlists"),
     GENRES("Genres"),
-    IMPORTED("Imported"),
 }
 
 private enum class LibrarySortOrder(val label: String) {
@@ -126,28 +104,12 @@ fun LibraryScreen(
     recentlyPlayed: List<Track>,
     listeningStats: ListeningStats,
     playbackState: PlaybackUiState,
-    importState: ImportUiState,
-    providerSessions: Map<ImportProvider, ProviderSessionState> = emptyMap(),
     userAvatarUri: String? = null,
-    openImporterInitially: Boolean = false,
-    onConsumeOpenImporter: () -> Unit = {},
+    spotifyConnected: Boolean = false,
+    onOpenImport: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenLibraryCategory: (String) -> Unit = {},
     onCreatePlaylist: (String) -> Unit,
-    onImportLink: (String) -> Unit,
-    onImportFile: (Uri) -> Unit,
-    onImportLocalAudio: (List<Uri>) -> Unit,
-    onScanLocalMusic: () -> Unit = {},
-    onImportLocalAudioFolder: (Uri) -> Unit = {},
-    onRetryImport: () -> Unit = {},
-    onClearImportState: () -> Unit,
-    onClearProviderError: (ImportProvider) -> Unit = {},
-    onLaunchProviderAuth: (ImportProvider) -> ProviderAuthLaunch = { ProviderAuthLaunch.Unavailable(it, "") },
-    onCompleteAppleMusicAuth: (String) -> Unit = {},
-    onReportAppleMusicError: (String, Boolean) -> Unit = { _, _ -> },
-    onRefreshProviderPlaylists: (ImportProvider) -> Unit = {},
-    onDisconnectProvider: (ImportProvider) -> Unit = {},
-    onImportProviderPlaylists: (ImportProvider, Set<String>) -> Unit = { _, _ -> },
     onOpenPlaylist: (Playlist) -> Unit,
     onPlaylistMore: (Playlist) -> Unit,
     onOpenLikedSongs: () -> Unit,
@@ -159,22 +121,10 @@ fun LibraryScreen(
     onAlbumClick: (Album) -> Unit,
 ) {
     val perfConfig = LocalPerformanceConfig.current
-    val localAudioPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-        onResult = { uris -> if (uris.isNotEmpty()) onImportLocalAudio(uris) },
-    )
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var sortOrder by remember { mutableStateOf(LibrarySortOrder.RECENT) }
     var libraryQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(openImporterInitially) }
-
-    LaunchedEffect(openImporterInitially) {
-        if (openImporterInitially) {
-            showImportDialog = true
-            onConsumeOpenImporter()
-        }
-    }
 
     val allLibrarySongs = remember(likedTracks, downloadedTracks, playlists) {
         (likedTracks + downloadedTracks + playlists.flatMap { it.tracks })
@@ -235,10 +185,6 @@ fun LibraryScreen(
     val sortedPlaylists = remember(playlists, sortOrder) {
         if (sortOrder == LibrarySortOrder.TITLE_AZ) playlists.sortedBy { it.name.lowercase() } else playlists
     }
-    val sortedImportedPlaylists = remember(playlists, sortOrder) {
-        val base = playlists.filter { it.isImported }
-        if (sortOrder == LibrarySortOrder.TITLE_AZ) base.sortedBy { it.name.lowercase() } else base
-    }
 
     val normalizedQuery = libraryQuery.trim().lowercase()
 
@@ -271,15 +217,15 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     IconButton(
-                        onClick = { showImportDialog = true },
+                        onClick = onOpenImport,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("library_import_button"),
+                            .testTag("library_import_icon"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FileUpload,
-                            contentDescription = "Import playlist",
-                            tint = MaterialTheme.colorScheme.onBackground,
+                            imageVector = Icons.Rounded.CloudDownload,
+                            contentDescription = "Import from Spotify",
+                            tint = if (spotifyConnected) Color(0xFF1DB954) else MaterialTheme.colorScheme.onBackground,
                         )
                     }
                     IconButton(
@@ -465,159 +411,6 @@ fun LibraryScreen(
                 }
             }
         } else if (selectedFilter == LibraryFilter.ALL) {
-            // Real live import progress banner
-            if (importState.isImporting || !importState.statusMessage.isNullOrBlank()) {
-                item(key = "import_progress_banner") {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color(0xFF141418),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
-                    ) {
-                        Column(modifier = Modifier.padding(18.dp)) {
-                            if (importState.isImporting) {
-                                val progress = if (importState.total > 0) {
-                                    (importState.processed.toFloat() / importState.total).coerceIn(0f, 1f)
-                                } else 0f
-                                if (importState.total > 0) {
-                                    LinearProgressIndicator(
-                                        progress = { progress },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp)),
-                                        color = Color.White,
-                                        trackColor = Color(0xFF2C2C34),
-                                    )
-                                } else {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp)),
-                                        color = Color.White,
-                                        trackColor = Color(0xFF2C2C34),
-                                    )
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = if (importState.total > 0) {
-                                        "Adding ${importState.processed} of ${importState.total} tracks from ${importState.playlistName.ifBlank { importState.providerName }}"
-                                    } else {
-                                        "Importing from ${importState.providerName.ifBlank { "playlist source" }}..."
-                                    },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                )
-                            } else if (!importState.statusMessage.isNullOrBlank()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = importState.statusMessage,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = if (importState.isError) MaterialTheme.colorScheme.error else Color.White,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (importState.isError && importState.canRetry) {
-                                        TextButton(
-                                            onClick = onRetryImport,
-                                            modifier = Modifier.testTag("library_import_retry"),
-                                        ) {
-                                            Text("Retry", color = Color.White)
-                                        }
-                                    }
-                                    IconButton(onClick = onClearImportState, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss import notice", tint = Color(0xFF8E8E93), modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Permanent "Import your music here!" card (never disappears after onboarding or skipping)
-            item(key = "import_banner_card") {
-                val marqueeTransition = rememberInfiniteTransition(label = "lib_import_marquee")
-                val shiftFrac by marqueeTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 14000, easing = LinearEasing),
-                        repeatMode = RepeatMode.Restart,
-                    ),
-                    label = "lib_marquee_shift",
-                )
-                val connectedCount = remember(providerSessions) {
-                    providerSessions.values.count { it.isSignedIn }
-                }
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color(0xFF141418),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable { showImportDialog = true }
-                        .testTag("library_import_banner"),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(66.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .graphicsLayer {
-                                        translationX = if (perfConfig.enableMarquee) -(shiftFrac * 240f) else 0f
-                                    }
-                                    .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                repeat(2) {
-                                    ImportMarqueeTile(Color(0xFF0A0A0D)) { TidalBrandIcon(Modifier.size(30.dp)) }
-                                    ImportMarqueeTile(Color(0xFFCC0000)) { YouTubeMusicBrandIcon(Modifier.size(30.dp)) }
-                                    ImportMarqueeTile(Color(0xFF1DB954)) { SpotifyBrandIcon(Modifier.size(30.dp)) }
-                                    ImportMarqueeTile(Color(0xFFFA243C)) { AppleMusicBrandIcon(Modifier.size(30.dp)) }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = "Import your music here!",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (connectedCount > 0) {
-                                "$connectedCount service${if (connectedCount == 1) "" else "s"} connected · Tap to import playlists"
-                            } else {
-                                "Spotify, Apple Music, YouTube Music, Tidal & links"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                        )
-                    }
-                }
-            }
-
             // 2x2 Bento Stat Grid: Songs, Playlists, Albums, Artists (matching video 00:15-00:17)
             item(key = "lib_bento_grid") {
                 Column(
@@ -712,13 +505,61 @@ fun LibraryScreen(
                     )
                     WideLibraryBentoCard(
                         title = "Local & Device Audio",
-                        countText = "+",
-                        subtitle = "Scan device, folders, or MP3 / FLAC / WAV",
+                        countText = "${downloadedTracks.size}",
+                        subtitle = "Downloaded audio files",
                         badgeIcon = Icons.Rounded.AudioFile,
                         badgeAccent = MaterialTheme.colorScheme.primary,
                         tag = "lib_local_audio",
-                        onClick = { showImportDialog = true },
+                        onClick = onOpenDownloads,
                     )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF141418),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                0.8.dp,
+                                if (spotifyConnected) Color(0xFF1DB954).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                                RoundedCornerShape(18.dp),
+                            )
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onOpenImport)
+                            .testTag("library_import_spotify_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF1DB954)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                SpotifyBrandIcon(modifier = Modifier.size(22.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Import from Spotify",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                )
+                                Text(
+                                    text = if (spotifyConnected) {
+                                        "Connected · Choose playlists & Liked Songs"
+                                    } else {
+                                        "Sign in to bring your playlists or paste a link"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (spotifyConnected) Color(0xFF1DB954) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -753,7 +594,7 @@ fun LibraryScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Create your first playlist or import from a link / CSV.",
+                                text = "Create your first playlist by tapping + New above.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -776,8 +617,6 @@ fun LibraryScreen(
                     item(key = "f_dl_head") {
                         SectionHeader(
                             title = "Local & Downloaded (${sortedLocalAndDownloaded.size})",
-                            actionLabel = "+ Scan / Add",
-                            onAction = { showImportDialog = true },
                         )
                     }
                     item(key = "f_dl_sort") {
@@ -789,7 +628,7 @@ fun LibraryScreen(
                     }
                     if (sortedLocalAndDownloaded.isEmpty()) {
                         item(key = "f_dl_empty") {
-                            EmptyFilterMessage("No downloaded or local tracks yet. Tap + Scan / Add above.")
+                            EmptyFilterMessage("No downloaded or local tracks yet.")
                         }
                     } else {
                         items(sortedLocalAndDownloaded, key = { "f_dl_${it.id}" }) { track ->
@@ -850,8 +689,6 @@ fun LibraryScreen(
                     item(key = "f_songs_head") {
                         SectionHeader(
                             title = "All Songs (${sortedSongs.size})",
-                            actionLabel = "+ Import",
-                            onAction = { showImportDialog = true },
                         )
                     }
                     item(key = "f_songs_sort") {
@@ -863,7 +700,7 @@ fun LibraryScreen(
                     }
                     if (sortedSongs.isEmpty()) {
                         item(key = "f_songs_empty") {
-                            EmptyFilterMessage("Your library songs will appear here after importing or liking music.")
+                            EmptyFilterMessage("Your library songs will appear here as you like and save music.")
                         }
                     } else {
                         items(sortedSongs, key = { "f_song_${it.id}" }) { track ->
@@ -895,7 +732,7 @@ fun LibraryScreen(
                     }
                     if (sortedPlaylists.isEmpty()) {
                         item(key = "f_pl_empty") {
-                            EmptyFilterMessage("No playlists yet. Tap + New or import your playlists.")
+                            EmptyFilterMessage("No playlists yet. Tap + New to create one.")
                         }
                     } else {
                         items(sortedPlaylists, key = { "f_pl_${it.id}" }) { pl ->
@@ -953,36 +790,6 @@ fun LibraryScreen(
                     }
                 }
 
-                LibraryFilter.IMPORTED -> {
-                    item(key = "f_imp_head") {
-                        SectionHeader(
-                            title = "Imported Playlists (${sortedImportedPlaylists.size})",
-                            actionLabel = "+ Import",
-                            onAction = { showImportDialog = true },
-                        )
-                    }
-                    item(key = "f_imp_sort") {
-                        LibrarySortChipsRow(
-                            selected = if (sortOrder == LibrarySortOrder.ARTIST) LibrarySortOrder.RECENT else sortOrder,
-                            options = listOf(LibrarySortOrder.RECENT, LibrarySortOrder.TITLE_AZ),
-                            onSelect = { sortOrder = it },
-                        )
-                    }
-                    if (sortedImportedPlaylists.isEmpty()) {
-                        item(key = "f_imp_empty") {
-                            EmptyFilterMessage("No imported playlists yet. Tap + Import above.")
-                        }
-                    } else {
-                        items(sortedImportedPlaylists, key = { "f_imp_${it.id}" }) { pl ->
-                            LibraryPlaylistRow(
-                                playlist = pl,
-                                onOpen = { onOpenPlaylist(pl) },
-                                onMore = { onPlaylistMore(pl) },
-                            )
-                        }
-                    }
-                }
-
                 LibraryFilter.ALL -> Unit
             }
         }
@@ -995,29 +802,6 @@ fun LibraryScreen(
             confirmLabel = "Create",
             onDismiss = { showCreateDialog = false },
             onConfirm = onCreatePlaylist,
-        )
-    }
-
-    if (showImportDialog) {
-        ImportProviderModalBottomSheet(
-            importState = importState,
-            providerSessions = providerSessions,
-            onDismiss = {
-                showImportDialog = false
-            },
-            onClearProviderError = onClearProviderError,
-            onLaunchProviderAuth = onLaunchProviderAuth,
-            onCompleteAppleMusicAuth = onCompleteAppleMusicAuth,
-            onReportAppleMusicError = onReportAppleMusicError,
-            onRefreshProviderPlaylists = onRefreshProviderPlaylists,
-            onDisconnectProvider = onDisconnectProvider,
-            onImportProviderPlaylists = onImportProviderPlaylists,
-            onImportLink = onImportLink,
-            onImportFile = onImportFile,
-            onScanLocalMusic = onScanLocalMusic,
-            onImportLocalAudioFolder = onImportLocalAudioFolder,
-            onImportLocalAudioFiles = onImportLocalAudio,
-            onRetryImport = onRetryImport,
         )
     }
 }
