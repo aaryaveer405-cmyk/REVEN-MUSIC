@@ -608,6 +608,7 @@ private fun configureServiceWebView(
         allowUniversalAccessFromFileURLs = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         applyWebViewSiteMode(webView, desktopSite, defaultMobileUa)
+        @Suppress("DEPRECATION")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet())
         }

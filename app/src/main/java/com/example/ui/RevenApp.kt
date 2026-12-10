@@ -824,7 +824,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                 shape = RoundedCornerShape(36.dp),
                                             ),
                                     ) {
-                                        val activeIndex = tabs.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }.coerceAtLeast(0)
+                                        val activeIndex = tabs.indexOfFirst { currentDest.hasRoute(it.route::class) }.coerceAtLeast(0)
                                         val animatedPillIndex by animateFloatAsState(
                                             targetValue = activeIndex.toFloat(),
                                             animationSpec = if (performanceConfig.reducedTransitions || settings.reducedMotion) {

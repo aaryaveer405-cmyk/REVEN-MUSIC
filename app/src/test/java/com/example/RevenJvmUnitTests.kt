@@ -57,7 +57,7 @@ class RevenJvmUnitTests {
 
     @Test
     fun `track matcher prefers accurate version and rejects unrelated candidates without metadata spoofing`() = runBlocking {
-        assertEquals("8.70.00", RevenConfig.VERSION_NAME)
+        assertEquals(RevenConfig.VERSION_NAME, RevenConfig.installedVersionName())
 
         val flac = Track(
             id = "ia_1",

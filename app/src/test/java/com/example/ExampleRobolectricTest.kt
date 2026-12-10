@@ -59,10 +59,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app name and version match REVEN 8_70_00`() {
+    fun `app name and version match REVEN`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("REVEN", context.getString(R.string.app_name))
-        assertEquals("8.70.00", RevenConfig.VERSION_NAME)
+        assertEquals(RevenConfig.VERSION_NAME, RevenConfig.installedVersionName())
     }
 
     @Test
@@ -73,7 +73,6 @@ class ExampleRobolectricTest {
                 WelcomeScreen(reducedMotion = true, onGetStarted = { started = true })
             }
         }
-        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Welcome to REVEN").assertIsDisplayed()
         composeTestRule.onNodeWithTag("onboarding_get_started").performClick()
         assertTrue(started)
@@ -146,7 +145,6 @@ class ExampleRobolectricTest {
                 TermsOnboardingScreen(onAgreeAndContinue = {}, onBack = {})
             }
         }
-        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Terms of Use").assertIsDisplayed()
         composeTestRule.onNodeWithTag("terms_agree_button").assertExists()
     }

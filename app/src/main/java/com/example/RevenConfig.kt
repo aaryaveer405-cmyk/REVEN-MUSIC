@@ -2,8 +2,8 @@ package com.example
 
 object RevenConfig {
     const val APP_NAME = "REVEN"
-    const val VERSION_NAME = "8.70.00"
-    const val VERSION_CODE = 87000
+    const val VERSION_NAME = "8.70.01"
+    const val VERSION_CODE = 87001
 
     fun installedVersionName(): String = runCatching { BuildConfig.VERSION_NAME }.getOrDefault(VERSION_NAME)
     fun installedVersionCode(): Int = runCatching { BuildConfig.VERSION_CODE }.getOrDefault(VERSION_CODE)

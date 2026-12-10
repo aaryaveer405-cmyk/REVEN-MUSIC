@@ -230,16 +230,21 @@ fun WelcomeScreen(
         appeared = true
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "welcome_wave")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.10f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse",
-    )
+    val glowScale = if (reducedMotion) {
+        1f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "welcome_wave")
+        val pulse by infiniteTransition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.10f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pulse",
+        )
+        pulse
+    }
 
     Box(
         modifier = Modifier
@@ -247,7 +252,6 @@ fun WelcomeScreen(
             .background(Color(0xFF000000))
             .safeDrawingPadding(),
     ) {
-        val glowScale = if (reducedMotion) 1f else pulse
         Box(
             modifier = Modifier
                 .size(290.dp)
