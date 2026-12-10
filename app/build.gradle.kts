@@ -14,8 +14,8 @@ android {
     applicationId = "com.reven.music"
     minSdk = 24
     targetSdk = 36
-    versionCode = 87000
-    versionName = "8.70.00"
+    versionCode = 87001
+    versionName = "8.70.01"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

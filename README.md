@@ -64,6 +64,11 @@ Every push to `main` and every version tag builds cleanly via [GitHub Actions](.
 - **Download Latest Stable**: [**DOWNLOAD REVEN (REVEN.apk)**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk) automatically resolves to the newest published stable release without mixing prereleases.
 - **Browse Previous Versions**: Open [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/Reven/releases) to inspect older builds, release dates, and individual APK assets.
 
+### Release v8.70.01 Highlights
+- **Mochy-Style Multi-Platform Import**: Full, bug-free playlist importing across Spotify, YouTube Music, Apple Music, and Tidal with secure session management, OAuth callback capture, and zero black screens.
+- **Instantaneous, Lag-Free Navigation**: Zero-delay transitions across Home, Search, Library, and Hub; ultra-responsive floating navigation pill with GPU-composited translation.
+- **CI & Release Fail-Safe Build**: Optimized GitHub Actions pipeline supporting automated keystore provisioning, artifact generation, and release publishing.
+
 ---
 
 ## Inside REVEN
