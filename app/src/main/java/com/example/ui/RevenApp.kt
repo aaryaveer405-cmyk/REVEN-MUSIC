@@ -358,54 +358,42 @@ fun RevenApp(viewModel: RevenViewModel) {
                             startDestination = RevenRoute.Splash,
                             enterTransition = {
                                 if (lightMotion) {
-                                    fadeIn(tween(80))
+                                    fadeIn(tween(0))
                                 } else {
                                     val fromTab = initialState.destination.topTabIndex()
                                     val toTab = targetState.destination.topTabIndex()
                                     if (fromTab != null && toTab != null) {
-                                        fadeIn(tween(130, easing = FastOutSlowInEasing))
+                                        fadeIn(tween(0))
                                     } else {
-                                        slideInHorizontally(
-                                            animationSpec = tween(175, easing = FastOutSlowInEasing),
-                                            initialOffsetX = { it / 10 },
-                                        ) + fadeIn(tween(150))
+                                        fadeIn(tween(90, easing = FastOutSlowInEasing))
                                     }
                                 }
                             },
                             exitTransition = {
                                 if (lightMotion) {
-                                    fadeOut(tween(70))
+                                    fadeOut(tween(0))
                                 } else {
                                     val fromTab = initialState.destination.topTabIndex()
                                     val toTab = targetState.destination.topTabIndex()
                                     if (fromTab != null && toTab != null) {
-                                        fadeOut(tween(100))
+                                        fadeOut(tween(0))
                                     } else {
-                                        slideOutHorizontally(
-                                            animationSpec = tween(155, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { -it / 12 },
-                                        ) + fadeOut(tween(120))
+                                        fadeOut(tween(80, easing = FastOutSlowInEasing))
                                     }
                                 }
                             },
                             popEnterTransition = {
                                 if (lightMotion) {
-                                    fadeIn(tween(80))
+                                    fadeIn(tween(0))
                                 } else {
-                                    slideInHorizontally(
-                                        animationSpec = tween(165, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { -it / 10 },
-                                    ) + fadeIn(tween(140))
+                                    fadeIn(tween(90, easing = FastOutSlowInEasing))
                                 }
                             },
                             popExitTransition = {
                                 if (lightMotion) {
-                                    fadeOut(tween(70))
+                                    fadeOut(tween(0))
                                 } else {
-                                    slideOutHorizontally(
-                                        animationSpec = tween(155, easing = FastOutSlowInEasing),
-                                        targetOffsetX = { it / 10 },
-                                    ) + fadeOut(tween(120))
+                                    fadeOut(tween(80, easing = FastOutSlowInEasing))
                                 }
                             },
                         ) {

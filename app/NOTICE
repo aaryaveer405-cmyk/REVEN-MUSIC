@@ -1,0 +1,32 @@
+REVEN — Third-Party & Open-Source Attribution Notice
+=====================================================
+
+REVEN is distributed as a combined work under the GNU General Public License v3.0 (GPL-3.0).
+Full source code: https://github.com/aaryaveer405-cmyk/Reven
+Copyright (C) Aaryaveer (@aaryaveer_gargote)
+
+1. Mochy Music (https://github.com/realidkroo/Mochy-Music)
+   License: GNU General Public License v3.0 (GPL-3.0)
+   Used & adapted for:
+   - Multi-platform WebView session capture & browser header/cookie verification
+     (Spotify, YouTube Music, Apple Music, Tidal)
+   - Spotify pathfinder/GraphQL + Web API playlist & Liked Songs fetching
+   - YouTube Music InnerTube browse, SAPISIDHASH signing, direct video ID import & Re-sync
+   - Apple Music MusicKit developer/user token capture & catalog/library pagination
+   - Tidal OpenAPI / web session JWT verification & playlist pagination
+   - SoundCloud v2 & Deezer public playlist/album/track resolution
+   - Strict duration/ISRC/normalized metadata track matching & Mochy CSV/M3U parsing
+
+2. Inspirations & Public Protocol References (GNU GPL-3.0 / Open Ecosystems)
+   - ViviMusic / Metrolist / SimpMusic / ArchiveTune / RiMusic (YouTube Music / InnerTube client architecture)
+   - Piped & Invidious (YouTube Music public API mirrors)
+   - LRCLIB & Lyrics.ovh (Synced & plain lyrics providers)
+
+3. Core Android & Kotlin Libraries (Apache 2.0 / MIT / SIL OFL)
+   - Jetpack Compose & AndroidX (Apache 2.0)
+   - AndroidX Media3 / ExoPlayer (Apache 2.0)
+   - Room & DataStore (Apache 2.0)
+   - OkHttp & Retrofit (Apache 2.0)
+   - Coil (Apache 2.0)
+   - ZXing Core (Apache 2.0)
+   - Inter & Space Grotesk & JetBrains Mono fonts (SIL Open Font License 1.1)
