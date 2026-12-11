@@ -26,11 +26,23 @@
 
 <p>
   <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk">
-    <img src="https://img.shields.io/badge/DOWNLOAD%20REVEN-Latest%20Stable%20APK-ffffff?style=for-the-badge&logo=android&logoColor=black&labelColor=111116" alt="DOWNLOAD REVEN" />
+    <img src="https://img.shields.io/badge/📥%20DOWNLOAD%20REVEN-Latest%20Stable%20APK-ffffff?style=for-the-badge&logo=android&logoColor=black&labelColor=111116" alt="Download REVEN APK" />
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/Reven/releases">
-    <img src="https://img.shields.io/badge/ALL%20RELEASES-Browse%20Version%20History-26262e?style=for-the-badge&logo=github&logoColor=white&labelColor=111116" alt="ALL RELEASES" />
+    <img src="https://img.shields.io/badge/📦%20ALL%20RELEASES-Version%20History-26262e?style=for-the-badge&logo=github&logoColor=white&labelColor=111116" alt="All Releases" />
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
+    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/Reven?label=Version&style=flat-square&color=1DB954&labelColor=0d0d10" alt="Release Version" />
+  </a>
+  &nbsp;
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-282830?style=flat-square&logo=android&logoColor=white&labelColor=0d0d10" alt="Android 7.0+" />
+  &nbsp;
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL%20v3.0-282830?style=flat-square&color=282830&labelColor=0d0d10" alt="GPL-3.0 License" />
   </a>
 </p>
 

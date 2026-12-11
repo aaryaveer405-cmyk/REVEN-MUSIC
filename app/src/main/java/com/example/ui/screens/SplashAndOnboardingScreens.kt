@@ -347,21 +347,6 @@ fun TermsOnboardingScreen(
 ) {
     BackHandler(onBack = onBack)
     val scrollState = rememberScrollState()
-    val hasReachedBottom by remember {
-        derivedStateOf {
-            scrollState.maxValue == 0 || scrollState.value >= (scrollState.maxValue - 28)
-        }
-    }
-    val ctaContainer by androidx.compose.animation.animateColorAsState(
-        targetValue = if (hasReachedBottom) Color(0xFFF2F2F7) else Color(0xFF1F1F24),
-        animationSpec = tween(260),
-        label = "terms_cta_bg",
-    )
-    val ctaContent by androidx.compose.animation.animateColorAsState(
-        targetValue = if (hasReachedBottom) Color(0xFF0A0A0C) else Color(0xFF7E7E88),
-        animationSpec = tween(260),
-        label = "terms_cta_fg",
-    )
 
     Column(
         modifier = Modifier
@@ -437,13 +422,11 @@ fun TermsOnboardingScreen(
                 ) {
                     Button(
                         onClick = onAgreeAndContinue,
-                        enabled = hasReachedBottom,
+                        enabled = true,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ctaContainer,
-                            contentColor = ctaContent,
-                            disabledContainerColor = ctaContainer,
-                            disabledContentColor = ctaContent,
+                            containerColor = Color(0xFFF2F2F7),
+                            contentColor = Color(0xFF0A0A0C),
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -451,7 +434,7 @@ fun TermsOnboardingScreen(
                             .testTag("terms_agree_button"),
                     ) {
                         Text(
-                            text = if (hasReachedBottom) "Agree and Continue" else "Read to the end first",
+                            text = "Agree and Continue",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         )
                     }
