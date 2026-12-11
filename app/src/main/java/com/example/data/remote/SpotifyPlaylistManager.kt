@@ -883,7 +883,7 @@ class SpotifyPlaylistManager(
                 val owner = p.obj("owner")
                 val ownerName = owner?.str("display_name")?.takeIf { it.isNotBlank() }
                     ?: owner?.str("id").orEmpty()
-                val count = (p.obj("tracks") ?: p.obj("items"))?.num("total")?.toInt() ?: 0
+                val count = extractJsonTrackCount(p)
                 playlistsMap.getOrPut(id) {
                     SpotifyPlaylistSummary(
                         id = id,
@@ -1724,9 +1724,7 @@ class SpotifyPlaylistManager(
                         ?: ""
                     val cover = largestImage((element.path("images", "items") as? JsonArray)?.firstOrNull()?.path("sources") as? JsonArray)
                         .ifBlank { largestImage(element["images"] as? JsonArray) }
-                    val count = (element.obj("content") ?: element.obj("tracks"))?.num("totalCount")?.toInt()
-                        ?: element.num("totalCount")?.toInt()
-                        ?: 0
+                    val count = extractJsonTrackCount(element)
                     out.getOrPut(pid) {
                         SpotifyPlaylistSummary(
                             id = pid,
@@ -1925,6 +1923,35 @@ class SpotifyPlaylistManager(
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.num(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+    private fun extractJsonTrackCount(element: JsonElement): Int {
+        val obj = element as? JsonObject ?: return 0
+        val content = obj.obj("content")
+        val tracks = obj.obj("tracks")
+        val items = obj.obj("items")
+        val candidate = listOfNotNull(
+            content?.num("totalCount"),
+            content?.num("total"),
+            content?.num("count"),
+            tracks?.num("totalCount"),
+            tracks?.num("total"),
+            tracks?.num("count"),
+            items?.num("total"),
+            items?.num("totalCount"),
+            obj.num("totalCount"),
+            obj.num("total"),
+            obj.num("count"),
+            obj.num("track_count"),
+            obj.num("size"),
+        ).firstOrNull()?.toInt()
+
+        if (candidate != null && candidate > 0) return candidate
+
+        (obj["tracks"] as? JsonArray)?.size?.takeIf { it > 0 }?.let { return it }
+        (obj["items"] as? JsonArray)?.size?.takeIf { it > 0 }?.let { return it }
+
+        return candidate ?: 0
+    }
 
     private fun JsonElement.path(vararg keys: String): JsonElement? {
         var cur: JsonElement? = this
