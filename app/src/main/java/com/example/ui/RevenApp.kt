@@ -95,6 +95,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.remote.ImportService
+import com.example.data.remote.SpotifyLibraryStatus
 import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.Playlist
@@ -191,6 +192,7 @@ fun RevenApp(viewModel: RevenViewModel) {
     val isMiniPlayerDismissed by viewModel.isMiniPlayerDismissed.collectAsStateWithLifecycle()
     val performanceConfig by viewModel.performanceConfig.collectAsStateWithLifecycle()
     val spotifySession by viewModel.spotifySession.collectAsStateWithLifecycle()
+    val spotifyPlaylistPreview by viewModel.spotifyPlaylistPreview.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
 
     var showNowPlaying by remember { mutableStateOf(false) }
@@ -510,6 +512,9 @@ fun RevenApp(viewModel: RevenViewModel) {
                                         }
                                     },
                                     onBack = { navController.popBackStack() },
+                                    playlistPreviewState = spotifyPlaylistPreview,
+                                    onInspectPlaylist = viewModel::openSpotifyPlaylistPreview,
+                                    onClosePlaylistPreview = viewModel::closeSpotifyPlaylistPreview,
                                 )
                             }
 
@@ -581,7 +586,9 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     listeningStats = listeningStats,
                                     playbackState = playbackState,
                                     userAvatarUri = userProfile.avatarUri,
-                                    spotifyConnected = spotifySession.isSignedIn,
+                                    spotifyConnected = spotifySession.isSignedIn &&
+                                        spotifySession.libraryStatus != SpotifyLibraryStatus.AUTH_EXPIRED &&
+                                        spotifySession.libraryStatus != SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
                                     onOpenImport = { showSpotifyImportSheet = true },
                                     onOpenProfile = { navController.navigate(RevenRoute.Hub) },
                                     onOpenLibraryCategory = { category ->
@@ -1244,7 +1251,10 @@ fun RevenApp(viewModel: RevenViewModel) {
                 SpotifyImportModalBottomSheet(
                     spotifySession = spotifySession,
                     importState = importState,
-                    onDismiss = { showSpotifyImportSheet = false },
+                    onDismiss = {
+                        showSpotifyImportSheet = false
+                        viewModel.closeSpotifyPlaylistPreview()
+                    },
                     onOpenSpotifySignIn = startSpotifyAuth,
                     onRefreshPlaylists = viewModel::verifyAndLoadSpotifyPlaylists,
                     onDisconnectSpotify = {
@@ -1260,6 +1270,9 @@ fun RevenApp(viewModel: RevenViewModel) {
                     onOpenImportedPlaylist = { playlistId ->
                         navController.navigate(RevenRoute.PlaylistDetail(playlistId))
                     },
+                    playlistPreviewState = spotifyPlaylistPreview,
+                    onInspectPlaylist = viewModel::openSpotifyPlaylistPreview,
+                    onClosePlaylistPreview = viewModel::closeSpotifyPlaylistPreview,
                     onScanLocalMusic = { viewModel.scanLocalMusicFromMediaStore(silent = false) },
                     onImportLocalAudioFolder = viewModel::importLocalAudioFolder,
                     onImportLocalAudioFiles = viewModel::importLocalAudioFiles,
@@ -1272,6 +1285,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                     service = ImportService.SPOTIFY,
                     onCaptureHeader = { _, name, value, url -> viewModel.onSpotifyWebHeader(name, value, url) },
                     onCookiesUpdated = { _, cookieString -> viewModel.onSpotifyCookies(cookieString) },
+                    isCaptureReady = { viewModel.isSpotifyWebCaptureReady() },
                     onSessionCaptured = {
                         showSpotifyCaptureDialog = false
                         viewModel.verifyAndLoadSpotifyPlaylists()

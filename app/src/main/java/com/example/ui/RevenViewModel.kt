@@ -12,7 +12,11 @@ import com.example.RevenApplication
 import com.example.data.local.ListeningEventEntity
 import com.example.data.remote.HomeFeedData
 import com.example.data.remote.PlaylistImportResult
+import com.example.data.remote.SpotifyLibraryStatus
 import com.example.data.remote.SpotifyOAuthPkce
+import com.example.data.remote.SpotifyPlaylistManager
+import com.example.data.remote.SpotifyPlaylistPreviewState
+import com.example.data.remote.SpotifyPlaylistSummary
 import com.example.data.remote.SpotifySessionState
 import com.example.data.remote.SpotifyUnmatchedTrack
 import com.example.domain.model.Album
@@ -213,6 +217,9 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     val isLoadingSources: StateFlow<Boolean> = _isLoadingSources.asStateFlow()
 
     val spotifySession: StateFlow<SpotifySessionState> = spotifyPlaylistManager.sessionState
+
+    private val _spotifyPlaylistPreview = MutableStateFlow(SpotifyPlaylistPreviewState())
+    val spotifyPlaylistPreview: StateFlow<SpotifyPlaylistPreviewState> = _spotifyPlaylistPreview.asStateFlow()
 
     private val _importState = MutableStateFlow(ImportUiState())
     val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
@@ -699,9 +706,9 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val state = spotifyPlaylistManager.completePkceCallback(uri)
             when {
-                state.isSignedIn -> {
+                state.libraryStatus == SpotifyLibraryStatus.LOADED || state.libraryStatus == SpotifyLibraryStatus.EMPTY -> {
                     val who = state.displayName?.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
-                    showMessage("Connected to Spotify$who")
+                    showMessage("Connected to Spotify$who · ${state.playlists.size} collections")
                 }
                 !state.errorMessage.isNullOrBlank() -> showMessage(state.errorMessage)
                 !state.statusMessage.isNullOrBlank() -> showMessage(state.statusMessage)
@@ -719,6 +726,9 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     fun onSpotifyCookies(cookieString: String?): Boolean =
         spotifyPlaylistManager.updateSpDcFromCookieString(cookieString)
 
+    fun isSpotifyWebCaptureReady(): Boolean =
+        spotifyPlaylistManager.isWebCaptureLibraryReady()
+
     fun clearSpotifyError() = spotifyPlaylistManager.clearError()
 
     fun verifyAndLoadSpotifyPlaylists() {
@@ -729,14 +739,70 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val state = spotifyPlaylistManager.verifyAndLoadPlaylists()
-            if (state.isSignedIn) {
-                val who = state.displayName?.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
-                showMessage("Connected to Spotify$who")
-            } else if (!state.errorMessage.isNullOrBlank()) {
-                showMessage(state.errorMessage)
+            val state = spotifyPlaylistManager.refreshAndLoadPlaylists()
+            when (state.libraryStatus) {
+                SpotifyLibraryStatus.LOADED -> {
+                    val who = state.displayName?.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
+                    showMessage("Loaded ${state.playlists.size} playlists$who")
+                }
+                SpotifyLibraryStatus.EMPTY -> {
+                    showMessage("No playlists found on this Spotify account.")
+                }
+                else -> {
+                    state.errorMessage?.takeIf { it.isNotBlank() }?.let { showMessage(it) }
+                }
             }
         }
+    }
+
+    fun openSpotifyPlaylistPreview(playlist: SpotifyPlaylistSummary) {
+        if (!isInternetAvailable()) {
+            _spotifyPlaylistPreview.value = SpotifyPlaylistPreviewState(
+                playlist = playlist,
+                isLoading = false,
+                errorMessage = "Internet connection unavailable.",
+            )
+            return
+        }
+        _spotifyPlaylistPreview.value = SpotifyPlaylistPreviewState(
+            playlist = playlist,
+            isLoading = true,
+        )
+        viewModelScope.launch {
+            val outcome = spotifyPlaylistManager.fetchPlaylistTracksOutcome(playlist)
+            _spotifyPlaylistPreview.value = when (outcome) {
+                is SpotifyPlaylistManager.TrackFetchOutcome.Success -> SpotifyPlaylistPreviewState(
+                    playlist = playlist,
+                    isLoading = false,
+                    tracks = outcome.tracks,
+                )
+                is SpotifyPlaylistManager.TrackFetchOutcome.Empty -> SpotifyPlaylistPreviewState(
+                    playlist = playlist,
+                    isLoading = false,
+                    tracks = emptyList(),
+                    errorMessage = outcome.message,
+                )
+                is SpotifyPlaylistManager.TrackFetchOutcome.AuthExpired -> SpotifyPlaylistPreviewState(
+                    playlist = playlist,
+                    isLoading = false,
+                    errorMessage = outcome.message,
+                )
+                is SpotifyPlaylistManager.TrackFetchOutcome.InsufficientPermissions -> SpotifyPlaylistPreviewState(
+                    playlist = playlist,
+                    isLoading = false,
+                    errorMessage = outcome.message,
+                )
+                is SpotifyPlaylistManager.TrackFetchOutcome.NetworkOrApiError -> SpotifyPlaylistPreviewState(
+                    playlist = playlist,
+                    isLoading = false,
+                    errorMessage = outcome.message,
+                )
+            }
+        }
+    }
+
+    fun closeSpotifyPlaylistPreview() {
+        _spotifyPlaylistPreview.value = SpotifyPlaylistPreviewState()
     }
 
     fun disconnectSpotify() {
@@ -745,6 +811,7 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             importJob = null
             _importState.value = ImportUiState()
         }
+        _spotifyPlaylistPreview.value = SpotifyPlaylistPreviewState()
         spotifyPlaylistManager.disconnect()
         showMessage("Disconnected from Spotify")
     }

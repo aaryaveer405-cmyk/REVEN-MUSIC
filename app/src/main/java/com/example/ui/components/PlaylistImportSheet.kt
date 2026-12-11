@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -95,12 +97,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.R
 import com.example.data.remote.LocalAudioImporter
+import com.example.data.remote.SpotifyLibraryStatus
+import com.example.data.remote.SpotifyPlaylistPreviewState
 import com.example.data.remote.SpotifyPlaylistSummary
 import com.example.data.remote.SpotifySessionState
 import com.example.ui.ImportUiState
@@ -142,6 +150,9 @@ fun SpotifyImportModalBottomSheet(
     onRetryImport: () -> Unit,
     onClearImportState: () -> Unit,
     onOpenImportedPlaylist: (String) -> Unit = {},
+    playlistPreviewState: SpotifyPlaylistPreviewState = SpotifyPlaylistPreviewState(),
+    onInspectPlaylist: (SpotifyPlaylistSummary) -> Unit = {},
+    onClosePlaylistPreview: () -> Unit = {},
     onScanLocalMusic: (() -> Unit)? = null,
     onImportLocalAudioFolder: ((Uri) -> Unit)? = null,
     onImportLocalAudioFiles: ((List<Uri>) -> Unit)? = null,
@@ -188,6 +199,9 @@ fun SpotifyImportModalBottomSheet(
                     onDismiss()
                     onOpenImportedPlaylist(id)
                 },
+                playlistPreviewState = playlistPreviewState,
+                onInspectPlaylist = onInspectPlaylist,
+                onClosePlaylistPreview = onClosePlaylistPreview,
                 onDoneAfterImport = {
                     onClearImportState()
                     onDismiss()
@@ -231,6 +245,9 @@ fun SpotifyImportContent(
     onClearImportState: () -> Unit,
     onOpenImportedPlaylist: (String) -> Unit = {},
     onDoneAfterImport: () -> Unit = onClearImportState,
+    playlistPreviewState: SpotifyPlaylistPreviewState = SpotifyPlaylistPreviewState(),
+    onInspectPlaylist: (SpotifyPlaylistSummary) -> Unit = {},
+    onClosePlaylistPreview: () -> Unit = {},
     onScanLocalMusic: (() -> Unit)? = null,
     onImportLocalAudioFolder: ((Uri) -> Unit)? = null,
     onImportLocalAudioFiles: ((List<Uri>) -> Unit)? = null,
@@ -316,6 +333,19 @@ fun SpotifyImportContent(
             return@Column
         }
 
+        if (playlistPreviewState.playlist != null) {
+            SpotifyPlaylistPreviewSection(
+                previewState = playlistPreviewState,
+                onBack = onClosePlaylistPreview,
+                onRetry = { onInspectPlaylist(playlistPreviewState.playlist) },
+                onImportPlaylist = {
+                    onClosePlaylistPreview()
+                    onImportSelectedPlaylists(setOf(playlistPreviewState.playlist.id))
+                },
+            )
+            return@Column
+        }
+
         if (spotifySession.isLoading) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -341,6 +371,7 @@ fun SpotifyImportContent(
                         text = when (spotifySession.statusMessage) {
                             "Waiting for authorization..." -> "Complete Spotify authorization in your browser to return to REVEN."
                             "Connecting to Spotify..." -> "Establishing a secure Spotify session."
+                            "Refreshing Spotify session..." -> "Revalidating your Spotify session and loading playlists."
                             else -> "Verifying your Spotify session and fetching all playlists."
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -348,8 +379,71 @@ fun SpotifyImportContent(
                     )
                 }
             }
-        } else if (spotifySession.isSignedIn) {
-            // Signed-in Header + Picker
+        } else if (spotifySession.libraryStatus == SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF1F1B16),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.7.dp, Color(0xFFFFB74D).copy(alpha = 0.4f), RoundedCornerShape(20.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Permissions needed",
+                            tint = Color(0xFFFFB74D),
+                        )
+                        Text(
+                            text = "Spotify playlist permissions needed",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
+                    Text(
+                        text = spotifySession.errorMessage
+                            ?: "REVEN was signed in, but Spotify did not grant permission to read your playlists. Please reauthorize and allow playlist access.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFE0B2),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedIds = emptySet()
+                                onDisconnectSpotify()
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Disconnect")
+                        }
+                        Button(
+                            onClick = onOpenSpotifySignIn,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SpotifyGreen,
+                                contentColor = Color(0xFF06130A),
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("spotify_reauthorize_button"),
+                        ) {
+                            Text("Reauthorize", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else if (spotifySession.isSignedIn && spotifySession.libraryStatus != SpotifyLibraryStatus.AUTH_EXPIRED) {
+            // Verified Account Header + Refresh + Disconnect
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -362,29 +456,53 @@ fun SpotifyImportContent(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(SpotifyGreen),
                         contentAlignment = Alignment.Center,
                     ) {
-                        SpotifyBrandIcon(modifier = Modifier.size(20.dp))
+                        if (!spotifySession.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(spotifySession.avatarUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = spotifySession.displayName ?: "Spotify profile",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(38.dp).clip(CircleShape),
+                            )
+                        } else {
+                            SpotifyBrandIcon(modifier = Modifier.size(20.dp))
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = spotifySession.displayName?.takeIf { it.isNotBlank() } ?: "Spotify Connected",
+                            text = spotifySession.displayName?.takeIf { it.isNotBlank() } ?: "Spotify Account",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val metaBadge = listOfNotNull(
-                            spotifySession.planLabel?.takeIf { it.isNotBlank() },
-                            spotifySession.region?.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ").ifBlank { spotifySession.accountLabel ?: "Signed in" }
+                        val isErrorState = spotifySession.libraryStatus == SpotifyLibraryStatus.NETWORK_OR_API_ERROR ||
+                            !spotifySession.errorMessage.isNullOrBlank()
+                        val metaBadge = if (isErrorState) {
+                            "Playlist sync paused · tap Refresh"
+                        } else {
+                            listOfNotNull(
+                                spotifySession.planLabel?.takeIf { it.isNotBlank() },
+                                spotifySession.region?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ").ifBlank {
+                                if (spotifySession.playlists.isNotEmpty()) {
+                                    "${spotifySession.playlists.size} collections loaded"
+                                } else {
+                                    spotifySession.handle?.let { "@$it" } ?: "Spotify Connected"
+                                }
+                            }
+                        }
                         Text(
                             text = metaBadge,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SpotifyGreen,
+                            color = if (isErrorState) Color(0xFFFFB74D) else SpotifyGreen,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -417,22 +535,40 @@ fun SpotifyImportContent(
 
             if (!spotifySession.errorMessage.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Color(0xFF241B1D),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                        .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
                 ) {
-                    Text(
-                        text = spotifySession.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFFB4B4),
-                        modifier = Modifier.padding(12.dp),
-                    )
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = spotifySession.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFB4B4),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onRefreshPlaylists,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("spotify_retry_load"),
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry")
+                            }
+                            TextButton(onClick = onOpenSpotifySignIn) {
+                                Text("Sign in again", color = Color.White)
+                            }
+                        }
+                    }
                 }
             }
 
-            if (spotifySession.playlists.isEmpty()) {
+            if (spotifySession.playlists.isEmpty() && spotifySession.errorMessage.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = Color(0xFF1A1A20),
@@ -443,7 +579,7 @@ fun SpotifyImportContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = spotifySession.statusMessage ?: "No playlists loaded from this Spotify account yet.",
+                            text = spotifySession.statusMessage ?: "No playlists found.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFF9E9EA8),
                         )
@@ -453,11 +589,11 @@ fun SpotifyImportContent(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Try loading again")
+                            Text("Refresh playlists")
                         }
                     }
                 }
-            } else {
+            } else if (spotifySession.playlists.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -509,6 +645,7 @@ fun SpotifyImportContent(
                                             selectedIds + playlist.id
                                         }
                                     },
+                                    onInspectTracks = { onInspectPlaylist(playlist) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -820,8 +957,10 @@ private fun SpotifyPlaylistGridCard(
     playlist: SpotifyPlaylistSummary,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onInspectTracks: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -871,12 +1010,16 @@ private fun SpotifyPlaylistGridCard(
                             modifier = Modifier.size(34.dp),
                         )
                     } else if (playlist.artworkUrl.isNotBlank()) {
-                        TrackArtwork(
-                            artworkUrl = playlist.artworkUrl,
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(playlist.artworkUrl)
+                                .crossfade(true)
+                                .error(R.drawable.img_cover_fallback_1796719733351)
+                                .placeholder(R.drawable.img_cover_fallback_1796719733351)
+                                .build(),
                             contentDescription = playlist.name,
-                            size = 92.dp,
-                            cornerRadius = 12.dp,
-                            modifier = Modifier.fillMaxWidth(),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().height(92.dp),
                         )
                     } else {
                         Icon(
@@ -905,6 +1048,33 @@ private fun SpotifyPlaylistGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF282832),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onInspectTracks)
+                        .testTag("spotify_playlist_preview_${playlist.id}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QueueMusic,
+                            contentDescription = "View tracks in ${playlist.name}",
+                            tint = Color(0xFFD0D0DA),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "View tracks",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFD0D0DA),
+                        )
+                    }
+                }
             }
 
             if (isSelected) {
@@ -923,6 +1093,225 @@ private fun SpotifyPlaylistGridCard(
                         tint = Color.Black,
                         modifier = Modifier.size(16.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotifyPlaylistPreviewSection(
+    previewState: SpotifyPlaylistPreviewState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onImportPlaylist: () -> Unit,
+) {
+    val playlist = previewState.playlist ?: return
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("spotify_playlist_preview_section"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("spotify_preview_back"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to playlists",
+                    tint = Color.White,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF23232A)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (playlist.isLikedCollection) {
+                    Icon(Icons.Rounded.Favorite, contentDescription = null, tint = SpotifyGreen)
+                } else if (playlist.artworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(playlist.artworkUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = playlist.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)),
+                    )
+                } else {
+                    Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null, tint = Color(0xFF8E8E93))
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = buildString {
+                        val shownCount = if (previewState.tracks.isNotEmpty()) previewState.tracks.size else playlist.trackCount
+                        append("$shownCount songs")
+                        if (playlist.ownerName.isNotBlank()) append(" · ${playlist.ownerName}")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF9E9EA8),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        when {
+            previewState.isLoading -> {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF1A1A20),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp, horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(color = SpotifyGreen)
+                        Text(
+                            text = "Loading tracks from Spotify...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+            !previewState.errorMessage.isNullOrBlank() -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF241B1D),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = previewState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFB4B4),
+                        )
+                        OutlinedButton(onClick = onRetry, shape = RoundedCornerShape(50)) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+            previewState.tracks.isEmpty() -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF1A1A20),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "No tracks found in this playlist.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF9E9EA8),
+                        modifier = Modifier.padding(18.dp),
+                    )
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    previewState.tracks.forEach { track ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF1A1A21),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                TrackArtwork(
+                                    artworkUrl = track.artworkUrl,
+                                    contentDescription = track.title,
+                                    size = 44.dp,
+                                    cornerRadius = 8.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(track.artist.ifBlank { "Unknown artist" })
+                                            if (track.album.isNotBlank()) append(" · ${track.album}")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF9E9EA8),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (track.durationMs > 0L) {
+                                    val secTotal = (track.durationMs / 1000L).coerceAtLeast(0L)
+                                    val mins = secTotal / 60L
+                                    val secs = secTotal % 60L
+                                    Text(
+                                        text = "%d:%02d".format(mins, secs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF8E8E93),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = onImportPlaylist,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SpotifyGreen,
+                        contentColor = Color(0xFF06130A),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("spotify_preview_import_button"),
+                ) {
+                    Text("Import playlist", fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -46,6 +46,13 @@ object SpotifyOAuthPkce {
         return trimmed.isNotEmpty() && !trimmed.contains("PLACEHOLDER", ignoreCase = true)
     }
 
+    fun hasRequiredPlaylistScopes(grantedScopes: String?): Boolean {
+        val raw = grantedScopes?.trim().orEmpty()
+        if (raw.isEmpty()) return true
+        val scopes = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }.toSet()
+        return "playlist-read-private" in scopes || "playlist-read-collaborative" in scopes
+    }
+
     fun generateCodeVerifier(): String {
         val bytes = ByteArray(64)
         secureRandom.nextBytes(bytes)
@@ -124,6 +131,7 @@ object SpotifyOAuthPkce {
         val accessToken: String,
         val refreshToken: String?,
         val expiresInSec: Long,
+        val scope: String? = null,
     )
 
     fun exchangeCodeForTokens(
@@ -196,7 +204,15 @@ object SpotifyOAuthPkce {
         }
         val refresh = (obj["refresh_token"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         val expiresIn = (obj["expires_in"] as? JsonPrimitive)?.longOrNull ?: 3600L
-        return Result.success(TokenResult(accessToken = token, refreshToken = refresh, expiresInSec = expiresIn))
+        val scope = (obj["scope"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        return Result.success(
+            TokenResult(
+                accessToken = token,
+                refreshToken = refresh,
+                expiresInSec = expiresIn,
+                scope = scope,
+            ),
+        )
     }
 
     private fun formEncode(vararg pairs: Pair<String, String>): ByteArray {

@@ -26,9 +26,13 @@ import com.example.data.remote.JioSaavnProvider
 import com.example.data.remote.PipedYouTubeProvider
 import com.example.data.remote.SpotifyHttpClient
 import com.example.data.remote.SpotifyHttpResponse
+import com.example.data.remote.SpotifyLibraryStatus
 import com.example.data.remote.SpotifyOAuthPkce
 import com.example.data.remote.SpotifyPlaylistManager
+import com.example.data.remote.SpotifyPlaylistPreviewState
+import com.example.data.remote.SpotifyPlaylistSummary
 import com.example.data.remote.SpotifySessionState
+import com.example.data.remote.SpotifyTrackMetadata
 import com.example.data.repository.RevenRepository
 import com.example.domain.model.ListeningStats
 import com.example.domain.model.PlaybackUiState
@@ -36,6 +40,7 @@ import com.example.domain.model.SearchUiState
 import com.example.domain.model.Track
 import com.example.ui.ImportUiState
 import com.example.ui.components.ServiceWebViewHelper
+import com.example.ui.components.SpotifyImportContent
 import com.example.ui.components.SpotifyImportModalBottomSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.SearchScreen
@@ -391,5 +396,300 @@ class RevenUpgradeVerificationTests {
         assertEquals("Spotify Synced", stored.name)
         assertTrue(stored.isImported)
         assertEquals(listOf("sp_1", "sp_2"), stored.tracks.map { it.id })
+    }
+
+    @Test
+    fun `spotify manager paginates multi-page playlists, captures web library, and refreshes expired sessions`() = runBlocking {
+        val storage = SecureTokenStorage(app)
+        val playlistPageCalls = AtomicInteger(0)
+        val cookieTokenCalls = AtomicInteger(0)
+        var returnSecondPage = true
+
+        val fakeClient = SpotifyHttpClient { req ->
+            when {
+                req.url.startsWith("https://open.spotify.com/get_access_token") ||
+                    req.url.startsWith("https://open.spotify.com/api/token") -> {
+                    val idx = cookieTokenCalls.incrementAndGet()
+                    SpotifyHttpResponse(
+                        200,
+                        """{"accessToken":"web_tok_refreshed_$idx","accessTokenExpirationTimestampMs":${System.currentTimeMillis() + 3_600_000L},"isAnonymous":false}""",
+                    )
+                }
+                req.url.startsWith("https://api.spotify.com/v1/me/playlists") -> {
+                    playlistPageCalls.incrementAndGet()
+                    if (req.url.contains("offset=0")) {
+                        SpotifyHttpResponse(
+                            200,
+                            """{
+                                "items":[
+                                    {"id":"pl_page_1","name":"Midnight Drive","owner":{"display_name":"Alex"},"tracks":{"total":14},"images":[{"url":"https://img.example/p1.jpg"}],"external_urls":{"spotify":"https://open.spotify.com/playlist/pl_page_1"}}
+                                ],
+                                "limit":1,
+                                "offset":0,
+                                "total":${if (returnSecondPage) 2 else 1},
+                                "next":null
+                            }""".trimIndent(),
+                        )
+                    } else {
+                        SpotifyHttpResponse(
+                            200,
+                            """{
+                                "items":[
+                                    {"id":"pl_page_2","name":"Gym Focus","owner":{"display_name":"Alex"},"tracks":{"total":22},"images":[{"url":"https://img.example/p2.jpg"}],"external_urls":{"spotify":"https://open.spotify.com/playlist/pl_page_2"}}
+                                ],
+                                "limit":1,
+                                "offset":1,
+                                "total":2,
+                                "next":null
+                            }""".trimIndent(),
+                        )
+                    }
+                }
+                req.url.startsWith("https://api.spotify.com/v1/me/tracks") -> {
+                    SpotifyHttpResponse(200, """{"total":7}""")
+                }
+                req.url.startsWith("https://api.spotify.com/v1/playlists/pl_page_1/tracks") -> {
+                    SpotifyHttpResponse(
+                        200,
+                        """{
+                            "items":[
+                                {"track":{"id":"tr_1","name":"Nightcall","duration_ms":258000,"artists":[{"name":"Kavinsky"}],"album":{"name":"OutRun","images":[{"url":"https://img.example/nightcall.jpg"}]}}}
+                            ],
+                            "next":null
+                        }""".trimIndent(),
+                    )
+                }
+                req.url.startsWith("https://api.spotify.com/v1/me") -> {
+                    SpotifyHttpResponse(
+                        200,
+                        """{"id":"alex_u","display_name":"Alex","country":"US","product":"premium","images":[{"url":"https://img.example/alex.jpg"}]}""",
+                    )
+                }
+                else -> SpotifyHttpResponse(404, "{}")
+            }
+        }
+
+        val manager = SpotifyPlaylistManager(storage, fakeClient)
+        assertFalse(manager.updateSpDcFromCookieString("sp_dc=valid_sp_dc_cookie_value_123456; sp_t=abc"))
+        assertTrue(
+            manager.onCaptureHeader(
+                SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN,
+                """{"token":"initial_web_bearer_token_1234567890","anonymous":false}""",
+            ),
+        )
+        assertTrue(
+            manager.onCaptureHeader(
+                SpotifyPlaylistManager.HEADER_WEB_PLAYER_LIBRARY,
+                """{"data":{"me":{"libraryV3":{"items":[{"item":{"__typename":"PlaylistResponseWrapper","data":{"__typename":"Playlist","uri":"spotify:playlist:cached_1","name":"Cached Web List","ownerV2":{"data":{"name":"Alex"}},"content":{"totalCount":4}}}}],"pagingInfo":{"totalCount":1},"likedTracks":{"totalCount":3}}}}}""",
+            ),
+        )
+        assertTrue(manager.isWebCaptureLibraryReady())
+
+        val state = manager.verifyAndLoadPlaylists()
+        assertEquals(SpotifyLibraryStatus.LOADED, state.libraryStatus)
+        assertEquals("Alex", state.displayName)
+        // Web API multi-page fetch returns Liked Songs + page 1 + page 2 via offset/total pagination
+        assertEquals(3, state.playlists.size)
+        assertTrue(state.playlists.any { it.name == "Midnight Drive" && it.trackCount == 14 })
+        assertTrue(state.playlists.any { it.name == "Gym Focus" && it.trackCount == 22 })
+        assertEquals(2, playlistPageCalls.get())
+
+        // Inspect tracks for playlist
+        val pl1 = state.playlists.first { it.id == "pl_page_1" }
+        val trackOutcome = manager.fetchPlaylistTracksOutcome(pl1)
+        assertTrue(trackOutcome is SpotifyPlaylistManager.TrackFetchOutcome.Success)
+        val loadedTracks = (trackOutcome as SpotifyPlaylistManager.TrackFetchOutcome.Success).tracks
+        assertEquals(1, loadedTracks.size)
+        assertEquals("Nightcall", loadedTracks.first().title)
+        assertEquals("Kavinsky", loadedTracks.first().artist)
+
+        // Refresh clears cached web state, triggers fresh network fetch
+        returnSecondPage = false
+        val refreshed = manager.refreshAndLoadPlaylists()
+        assertEquals(SpotifyLibraryStatus.LOADED, refreshed.libraryStatus)
+        assertEquals(2, refreshed.playlists.size)
+        assertFalse(refreshed.playlists.any { it.id == "pl_page_2" })
+    }
+
+    @Test
+    fun `spotify manager never returns bogus signed in listener or no playlists found on 401, 403, or 500`() = runBlocking {
+        // Case 1: Missing playlist scopes in PKCE -> INSUFFICIENT_PERMISSIONS
+        run {
+            val storage = SecureTokenStorage(app)
+            val client = SpotifyHttpClient { req ->
+                when {
+                    req.url == SpotifyOAuthPkce.TOKEN_URL -> SpotifyHttpResponse(
+                        200,
+                        """{"access_token":"tok_no_scope_1234567890","refresh_token":"ref_1","expires_in":3600,"scope":"user-read-private"}""",
+                    )
+                    else -> SpotifyHttpResponse(403, "{}")
+                }
+            }
+            val manager = SpotifyPlaylistManager(storage, client)
+            val authUri = manager.beginPkceAuth(clientId = "public_client_id")
+            val state = authUri.getQueryParameter("state")!!
+            val res = manager.completePkceCallback(
+                Uri.parse("reven://spotify-callback?code=c1&state=$state"),
+                clientId = "public_client_id",
+            )
+            assertEquals(SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS, res.libraryStatus)
+            assertTrue(res.playlists.isEmpty())
+            assertFalse((res.statusMessage ?: "").contains("No playlists found", ignoreCase = true))
+        }
+
+        // Case 2: Web API 403 on playlists -> INSUFFICIENT_PERMISSIONS (even if /v1/me succeeded)
+        run {
+            val storage = SecureTokenStorage(app)
+            val client = SpotifyHttpClient { req ->
+                when {
+                    req.url == SpotifyOAuthPkce.TOKEN_URL -> SpotifyHttpResponse(
+                        200,
+                        """{"access_token":"tok_403_playlists_1234567890","refresh_token":"ref_2","expires_in":3600,"scope":"user-read-private playlist-read-private"}""",
+                    )
+                    req.url.startsWith("https://api.spotify.com/v1/me/playlists") -> SpotifyHttpResponse(403, "{}")
+                    req.url.startsWith("https://api.spotify.com/v1/me") -> SpotifyHttpResponse(200, """{"id":"u403","display_name":"Maya"}""")
+                    else -> SpotifyHttpResponse(404, "{}")
+                }
+            }
+            val manager = SpotifyPlaylistManager(storage, client)
+            val authUri = manager.beginPkceAuth(clientId = "public_client_id")
+            val state = authUri.getQueryParameter("state")!!
+            val res = manager.completePkceCallback(
+                Uri.parse("reven://spotify-callback?code=c2&state=$state"),
+                clientId = "public_client_id",
+            )
+            assertEquals(SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS, res.libraryStatus)
+            assertNotNull(res.errorMessage)
+            assertFalse((res.statusMessage ?: "").contains("No playlists found", ignoreCase = true))
+        }
+
+        // Case 3: HTTP 500 on playlists -> NETWORK_OR_API_ERROR (never "No playlists found.")
+        run {
+            val storage = SecureTokenStorage(app)
+            val client = SpotifyHttpClient { req ->
+                when {
+                    req.url == SpotifyOAuthPkce.TOKEN_URL -> SpotifyHttpResponse(
+                        200,
+                        """{"access_token":"tok_500_playlists_1234567890","refresh_token":"ref_3","expires_in":3600,"scope":"user-read-private playlist-read-private"}""",
+                    )
+                    req.url.startsWith("https://api.spotify.com/v1/me/playlists") -> SpotifyHttpResponse(500, "{}")
+                    req.url.startsWith("https://api.spotify.com/v1/me") -> SpotifyHttpResponse(200, """{"id":"u500","display_name":"Liam"}""")
+                    else -> SpotifyHttpResponse(404, "{}")
+                }
+            }
+            val manager = SpotifyPlaylistManager(storage, client)
+            val authUri = manager.beginPkceAuth(clientId = "public_client_id")
+            val state = authUri.getQueryParameter("state")!!
+            val res = manager.completePkceCallback(
+                Uri.parse("reven://spotify-callback?code=c3&state=$state"),
+                clientId = "public_client_id",
+            )
+            assertEquals(SpotifyLibraryStatus.NETWORK_OR_API_ERROR, res.libraryStatus)
+            assertTrue((res.errorMessage ?: "").contains("500"))
+            assertFalse((res.statusMessage ?: "").contains("No playlists found", ignoreCase = true))
+        }
+
+        // Case 4: Unrefreshable 401 on /v1/me -> AUTH_EXPIRED and NEVER fake "Spotify Listener"
+        run {
+            val storage = SecureTokenStorage(app)
+            val client = SpotifyHttpClient { SpotifyHttpResponse(401, "{}") }
+            val manager = SpotifyPlaylistManager(storage, client)
+            manager.onCaptureHeader(SpotifyPlaylistManager.HEADER_SPOTIFY_COOKIE, "sp_dc=expired_cookie_1234567890")
+            manager.onCaptureHeader(SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN, """{"token":"expired_bearer_token_1234567890","anonymous":false}""")
+            val res = manager.verifyAndLoadPlaylists()
+            assertEquals(SpotifyLibraryStatus.AUTH_EXPIRED, res.libraryStatus)
+            assertFalse(res.isSignedIn)
+            assertTrue(res.isExpired)
+            assertFalse((res.displayName ?: "").contains("Spotify Listener"))
+        }
+    }
+
+    @Test
+    fun `spotify import UI renders playlist preview tracks, permission reauth prompt, and error retry without false empty state`() {
+        val samplePlaylist = SpotifyPlaylistSummary(
+            id = "pl_ui_1",
+            name = "Late Night Synth",
+            ownerName = "Aaryaveer",
+            trackCount = 2,
+            artworkUrl = "",
+        )
+        val previewTracks = listOf(
+            SpotifyTrackMetadata(
+                spotifyId = "tr_ui_1",
+                title = "Resonance",
+                artist = "HOME",
+                album = "Odyssey",
+                durationMs = 212_000L,
+            ),
+        )
+
+        var sessionState by mutableStateOf(
+            SpotifySessionState(
+                isSignedIn = true,
+                libraryStatus = SpotifyLibraryStatus.LOADED,
+                displayName = "Aaryaveer",
+                playlists = listOf(samplePlaylist),
+            ),
+        )
+        var previewState by mutableStateOf(SpotifyPlaylistPreviewState())
+        var inspectedId: String? = null
+        var retried = false
+        var reauthorized = false
+
+        composeTestRule.setContent {
+            RevenTheme {
+                SpotifyImportContent(
+                    spotifySession = sessionState,
+                    importState = ImportUiState(),
+                    playlistPreviewState = previewState,
+                    onInspectPlaylist = {
+                        inspectedId = it.id
+                        previewState = SpotifyPlaylistPreviewState(playlist = it, tracks = previewTracks)
+                    },
+                    onClosePlaylistPreview = { previewState = SpotifyPlaylistPreviewState() },
+                    onOpenSpotifySignIn = { reauthorized = true },
+                    onRefreshPlaylists = { retried = true },
+                    onDisconnectSpotify = {},
+                    onImportSelectedPlaylists = {},
+                    onImportLink = {},
+                    onImportFile = {},
+                    onCancelImport = {},
+                    onRetryImport = {},
+                    onClearImportState = {},
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Aaryaveer").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Late Night Synth").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("spotify_playlist_preview_pl_ui_1").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("pl_ui_1", inspectedId)
+        composeTestRule.onNodeWithText("Resonance").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("spotify_preview_import_button").assertIsDisplayed()
+
+        // Close preview, switch to NETWORK_OR_API_ERROR -> must show Retry and NOT "No playlists found."
+        previewState = SpotifyPlaylistPreviewState()
+        sessionState = SpotifySessionState(
+            isSignedIn = true,
+            libraryStatus = SpotifyLibraryStatus.NETWORK_OR_API_ERROR,
+            displayName = "Aaryaveer",
+            playlists = emptyList(),
+            errorMessage = "Spotify returned an error (HTTP 500) while loading playlists.",
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("spotify_retry_load").performClick()
+        assertTrue(retried)
+
+        // Switch to INSUFFICIENT_PERMISSIONS -> must show Reauthorize CTA
+        sessionState = SpotifySessionState(
+            isSignedIn = true,
+            libraryStatus = SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
+            errorMessage = "Spotify permissions are missing for reading playlists.",
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("spotify_reauthorize_button").performClick()
+        assertTrue(reauthorized)
     }
 }

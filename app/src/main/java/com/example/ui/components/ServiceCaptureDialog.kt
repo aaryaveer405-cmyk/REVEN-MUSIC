@@ -265,6 +265,8 @@ private const val READ_YTM_CONFIG_JS = """
 private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
     val tokHeader = SpotifyPlaylistManager.HEADER_SPOTIFY_TOKEN
     val qryHeader = SpotifyPlaylistManager.HEADER_WEB_PLAYER_QUERY
+    val libHeader = SpotifyPlaylistManager.HEADER_WEB_PLAYER_LIBRARY
+    val profHeader = SpotifyPlaylistManager.HEADER_WEB_PLAYER_PROFILE
     val appleProbeHeader = AppleMusicPlaylistManager.HEADER_APPLE_PROBE
     val hostsArray = config.apiHosts.joinToString(",") { "'$it'" }
     val originsArray = config.playerOrigins.joinToString(",") { "'$it'" }
@@ -280,6 +282,8 @@ private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
 
           var TOK_HDR = '$tokHeader';
           var QRY_HDR = '$qryHeader';
+          var LIB_HDR = '$libHeader';
+          var PROF_HDR = '$profHeader';
           var APPLE_HDR = '$appleProbeHeader';
           var ALLOWED_HOSTS = [$hostsArray];
           var PLAYER_ORIGINS = [$originsArray];
@@ -361,8 +365,8 @@ private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
           }
 
           function inspectPathfinderRequest(url, method, bodyText) {
-            if (!IS_SPOTIFY || !isPlayerOrigin() || !isAllowedTarget(url)) return;
-            if (url.indexOf('pathfinder') === -1) return;
+            if (!IS_SPOTIFY || !isPlayerOrigin() || !isAllowedTarget(url)) return null;
+            if (url.indexOf('pathfinder') === -1) return null;
             try {
               var u = new URL(url, location.href);
               var opName = u.searchParams.get('operationName');
@@ -386,20 +390,60 @@ private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
                   guessed: false
                 }), url);
               }
+              return opName;
+            } catch (_) { return null; }
+          }
+
+          function inspectPathfinderResponse(opName, url, text) {
+            if (!IS_SPOTIFY || !isPlayerOrigin() || !text) return;
+            if (url.indexOf('pathfinder') === -1) return;
+            try {
+              var lowerOp = String(opName || '').toLowerCase();
+              if (lowerOp.indexOf('library') !== -1 || text.indexOf('"libraryV') !== -1) {
+                sendHeader(LIB_HDR, text, url);
+              }
+              if (lowerOp.indexOf('profile') !== -1 || text.indexOf('"profile":{"') !== -1) {
+                sendHeader(PROF_HDR, text, url);
+              }
             } catch (_) {}
           }
 
-          // Spotify persisted query hash scanner (Mochy SpotifyFindQueriesJs pattern)
+          function extractSessionScript() {
+            if (!IS_SPOTIFY || !isPlayerOrigin()) return;
+            try {
+              var el = document.getElementById('session');
+              if (el && el.textContent) {
+                var data = JSON.parse(el.textContent);
+                if (data && data.accessToken) {
+                  sendHeader(TOK_HDR, JSON.stringify({
+                    token: data.accessToken,
+                    clientId: data.clientId || '',
+                    clientVersion: data.clientVersion || '',
+                    anonymous: !!data.isAnonymous
+                  }), location.href);
+                }
+              }
+            } catch (_) {}
+          }
+
           if (IS_SPOTIFY) {
-            setTimeout(function() {
+            extractSessionScript();
+            document.addEventListener('DOMContentLoaded', extractSessionScript);
+            setTimeout(extractSessionScript, 400);
+          }
+
+          // Spotify persisted query hash scanner (Mochy SpotifyFindQueriesJs pattern + single/object variants)
+          if (IS_SPOTIFY) {
+            var scanQueries = function() {
               try {
                 if (!isPlayerOrigin()) return;
+                extractSessionScript();
                 var scripts = document.querySelectorAll('script[src]');
                 for (var i = 0; i < scripts.length; i++) {
                   var src = scripts[i].src || '';
                   if (src.indexOf('web-player') !== -1 || src.indexOf('spotifycdn.com') !== -1) {
                     fetch(src).then(function(r) { return r.text(); }).then(function(txt) {
-                      var re = /"([A-Za-z0-9_]+)"\s*,\s*"query"\s*,\s*"([0-9a-f]{64})"/g;
+                      var re = /['"]([A-Za-z0-9_]+)['"]\s*,\s*['"]query['"]\s*,\s*['"]([0-9a-f]{64})['"]/g;
                       var m;
                       while ((m = re.exec(txt)) !== null) {
                         sendHeader(QRY_HDR, JSON.stringify({
@@ -414,7 +458,8 @@ private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
                   }
                 }
               } catch (_) {}
-            }, 900);
+            };
+            setTimeout(scanQueries, 750);
           }
 
           // Apple Music MusicKit JS instance probe (Mochy ApplePageProbeJs pattern)
@@ -481,11 +526,15 @@ private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
               var bodyText = (init && typeof init.body === 'string') ? init.body : null;
               if (input && input.headers) inspectHeaders(input.headers, reqUrl);
               if (init && init.headers) inspectHeaders(init.headers, reqUrl);
-              inspectPathfinderRequest(reqUrl, method, bodyText);
+              var pfOp = inspectPathfinderRequest(reqUrl, method, bodyText);
               return origFetch.apply(this, arguments).then(function(resp) {
                 try {
-                  if (IS_SPOTIFY && resp && resp.clone && (reqUrl.indexOf('/get_access_token') !== -1 || reqUrl.indexOf('/api/token') !== -1)) {
-                    resp.clone().text().then(function(t) { inspectTokenPayload(reqUrl, t); }).catch(function() {});
+                  if (IS_SPOTIFY && resp && resp.clone) {
+                    if (reqUrl.indexOf('/get_access_token') !== -1 || reqUrl.indexOf('/api/token') !== -1) {
+                      resp.clone().text().then(function(t) { inspectTokenPayload(reqUrl, t); }).catch(function() {});
+                    } else if (reqUrl.indexOf('pathfinder') !== -1) {
+                      resp.clone().text().then(function(t) { inspectPathfinderResponse(pfOp, reqUrl, t); }).catch(function() {});
+                    }
                   }
                 } catch (_) {}
                 return resp;
@@ -511,11 +560,14 @@ private fun buildServiceCaptureHookJs(config: ServiceCaptureConfig): String {
             var xhr = this;
             var u = xhr.__rvUrl || '';
             inspectHeaders(xhr.__rvHeaders, u);
-            inspectPathfinderRequest(u, xhr.__rvMethod, typeof body === 'string' ? body : null);
+            var pfOp = inspectPathfinderRequest(u, xhr.__rvMethod, typeof body === 'string' ? body : null);
             xhr.addEventListener('load', function() {
               try {
                 if (IS_SPOTIFY && typeof xhr.responseText === 'string') {
                   inspectTokenPayload(u, xhr.responseText);
+                  if (u.indexOf('pathfinder') !== -1) {
+                    inspectPathfinderResponse(pfOp, u, xhr.responseText);
+                  }
                 }
               } catch (_) {}
             });
@@ -640,6 +692,7 @@ fun ServiceCaptureDialog(
     onCaptureHeader: (service: ImportService, name: String, value: String, url: String) -> Boolean,
     onCookiesUpdated: (service: ImportService, cookieString: String?) -> Boolean,
     onYouTubeSessionCaptured: (cookie: String, visitorData: String?, dataSyncId: String?) -> Boolean = { _, _, _ -> false },
+    isCaptureReady: (ImportService) -> Boolean = { true },
     onSessionCaptured: (ImportService) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -647,6 +700,7 @@ fun ServiceCaptureDialog(
     val latestOnHeader by rememberUpdatedState(onCaptureHeader)
     val latestOnCookies by rememberUpdatedState(onCookiesUpdated)
     val latestOnYouTubeSession by rememberUpdatedState(onYouTubeSessionCaptured)
+    val latestIsCaptureReady by rememberUpdatedState(isCaptureReady)
     val latestOnCaptured by rememberUpdatedState(onSessionCaptured)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
@@ -661,6 +715,7 @@ fun ServiceCaptureDialog(
     var defaultMobileUa by remember { mutableStateOf("") }
     var activeUrl by remember(service) { mutableStateOf(config.startUrl) }
     var sessionHandled by remember(service) { mutableStateOf(false) }
+    var hasBasicSpotifySession by remember(service) { mutableStateOf(false) }
 
     fun finishIfReady() {
         if (!sessionHandled) {
@@ -706,14 +761,28 @@ fun ServiceCaptureDialog(
             return
         }
         if (merged.isNotBlank() && latestOnCookies(service, merged)) {
-            finishIfReady()
+            if (service == ImportService.SPOTIFY) {
+                hasBasicSpotifySession = true
+                if (ServiceWebViewHelper.isSpotifyPostLoginUrl(activeUrl) && latestIsCaptureReady(service)) {
+                    finishIfReady()
+                }
+            } else {
+                finishIfReady()
+            }
         }
     }
 
     fun handleHeaderCapture(name: String, value: String, url: String) {
         if (sessionHandled) return
         if (latestOnHeader(service, name, value, url)) {
-            finishIfReady()
+            if (service == ImportService.SPOTIFY) {
+                hasBasicSpotifySession = true
+                if (ServiceWebViewHelper.isSpotifyPostLoginUrl(activeUrl) && latestIsCaptureReady(service)) {
+                    finishIfReady()
+                }
+            } else {
+                finishIfReady()
+            }
         }
     }
 
@@ -742,8 +811,26 @@ fun ServiceCaptureDialog(
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (!sessionHandled) {
                 pollServiceCookies()
-                delay(1400L)
+                delay(1200L)
             }
+        }
+    }
+
+    LaunchedEffect(hasBasicSpotifySession, activeUrl, service) {
+        if (service == ImportService.SPOTIFY &&
+            hasBasicSpotifySession &&
+            ServiceWebViewHelper.isSpotifyPostLoginUrl(activeUrl) &&
+            !sessionHandled
+        ) {
+            // Wait up to 4.5s for open.spotify.com to capture libraryV3 / client-token / profileAttributes
+            repeat(9) {
+                if (latestIsCaptureReady(ImportService.SPOTIFY)) {
+                    finishIfReady()
+                    return@LaunchedEffect
+                }
+                delay(500L)
+            }
+            finishIfReady()
         }
     }
 
@@ -922,9 +1009,13 @@ fun ServiceCaptureDialog(
                     .border(0.5.dp, Color.White.copy(alpha = 0.06f)),
             ) {
                 Text(
-                    text = "Signing in directly with ${service.displayName}. Your library loads automatically once connected.",
+                    text = if (service == ImportService.SPOTIFY && hasBasicSpotifySession) {
+                        "Signed in — syncing your Spotify profile & playlists..."
+                    } else {
+                        "Signing in directly with ${service.displayName}. Your library loads automatically once connected."
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFA0A0AA),
+                    color = if (service == ImportService.SPOTIFY && hasBasicSpotifySession) service.accentColor else Color(0xFFA0A0AA),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }

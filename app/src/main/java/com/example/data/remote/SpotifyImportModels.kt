@@ -47,10 +47,30 @@ data class SpotifyUnmatchedTrack(
     val reason: String = "No matching track found",
 )
 
+enum class SpotifyLibraryStatus {
+    IDLE,
+    AUTHENTICATING,
+    LOADING_PLAYLISTS,
+    LOADED,
+    EMPTY,
+    AUTH_EXPIRED,
+    INSUFFICIENT_PERMISSIONS,
+    NETWORK_OR_API_ERROR,
+}
+
+data class SpotifyPlaylistPreviewState(
+    val playlist: SpotifyPlaylistSummary? = null,
+    val isLoading: Boolean = false,
+    val tracks: List<SpotifyTrackMetadata> = emptyList(),
+    val errorMessage: String? = null,
+)
+
 data class SpotifySessionState(
     val isSignedIn: Boolean = false,
     val isLoading: Boolean = false,
     val isExpired: Boolean = false,
+    val libraryStatus: SpotifyLibraryStatus = SpotifyLibraryStatus.IDLE,
+    val grantedScopes: String? = null,
     val displayName: String? = null,
     val handle: String? = null,
     val avatarUrl: String? = null,

@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.RevenConfig
+import com.example.data.remote.SpotifyLibraryStatus
 import com.example.data.remote.SpotifySessionState
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.FontPreference
@@ -605,14 +606,27 @@ fun SettingsScreen(
                             color = Color(0xFF9A9AA2),
                         )
                         Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = if (spotifySession.isSignedIn) {
+                        val spotifyHealthy = spotifySession.isSignedIn &&
+                            spotifySession.libraryStatus != SpotifyLibraryStatus.AUTH_EXPIRED &&
+                            spotifySession.libraryStatus != SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS
+                        val spotifyStatusLabel = when {
+                            spotifySession.libraryStatus == SpotifyLibraryStatus.AUTH_EXPIRED ->
+                                "Spotify session expired. Reconnect to refresh playlists."
+                            spotifySession.libraryStatus == SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS ->
+                                "Spotify playlist permission missing. Tap to reauthorize."
+                            spotifySession.isSignedIn ->
                                 "Spotify connected${spotifySession.displayName?.let { " as $it" } ?: ""}"
-                            } else {
+                            else ->
                                 "Connect your Spotify account to import playlists and Liked Songs."
-                            },
+                        }
+                        Text(
+                            text = spotifyStatusLabel,
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (spotifySession.isSignedIn) Color(0xFF1DB954) else Color.White,
+                            color = when {
+                                spotifyHealthy -> Color(0xFF1DB954)
+                                spotifySession.isSignedIn -> Color(0xFFFFB74D)
+                                else -> Color.White
+                            },
                         )
                         Spacer(Modifier.height(8.dp))
                         Row(

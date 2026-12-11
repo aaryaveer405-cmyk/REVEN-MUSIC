@@ -87,6 +87,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.RevenConfig
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.remote.SpotifyPlaylistPreviewState
+import com.example.data.remote.SpotifyPlaylistSummary
 import com.example.data.remote.SpotifySessionState
 import com.example.ui.ImportUiState
 import com.example.ui.components.RevenLogoMark
@@ -735,6 +737,9 @@ fun ImportOnboardingScreen(
     onShowMessage: (String) -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
+    playlistPreviewState: SpotifyPlaylistPreviewState = SpotifyPlaylistPreviewState(),
+    onInspectPlaylist: (SpotifyPlaylistSummary) -> Unit = {},
+    onClosePlaylistPreview: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -797,6 +802,9 @@ fun ImportOnboardingScreen(
                         onClearImportState()
                         onContinue()
                     },
+                    playlistPreviewState = playlistPreviewState,
+                    onInspectPlaylist = onInspectPlaylist,
+                    onClosePlaylistPreview = onClosePlaylistPreview,
                     onShowMessage = onShowMessage,
                 )
                 Spacer(Modifier.height(16.dp))

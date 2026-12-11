@@ -125,6 +125,23 @@ class SpotifyPlaylistManager(
 
     @Volatile private var cachedAnonToken: String? = null
     @Volatile private var cachedAnonExpiryMs: Long = 0L
+    @Volatile private var webCapturedPlaylists: List<SpotifyPlaylistSummary>? = null
+    @Volatile private var webCapturedProfile: SpotifySessionState? = null
+
+    internal sealed interface PlaylistFetchOutcome {
+        data class Success(val playlists: List<SpotifyPlaylistSummary>) : PlaylistFetchOutcome
+        data class AuthExpired(val message: String) : PlaylistFetchOutcome
+        data class InsufficientPermissions(val message: String) : PlaylistFetchOutcome
+        data class NetworkOrApiError(val message: String) : PlaylistFetchOutcome
+    }
+
+    sealed interface TrackFetchOutcome {
+        data class Success(val tracks: List<SpotifyTrackMetadata>) : TrackFetchOutcome
+        data class Empty(val message: String = "This playlist has no tracks.") : TrackFetchOutcome
+        data class AuthExpired(val message: String) : TrackFetchOutcome
+        data class InsufficientPermissions(val message: String) : TrackFetchOutcome
+        data class NetworkOrApiError(val message: String) : TrackFetchOutcome
+    }
 
     private val _sessionState = MutableStateFlow(buildInitialSessionState())
     val sessionState: StateFlow<SpotifySessionState> = _sessionState.asStateFlow()
@@ -140,6 +157,10 @@ class SpotifyPlaylistManager(
     private var spDc: String?
         get() = storage.getString(KEY_SP_DC)
         set(value) = storage.putString(KEY_SP_DC, value)
+
+    private var fullCookies: String?
+        get() = storage.getString(KEY_FULL_COOKIES)
+        set(value) = storage.putString(KEY_FULL_COOKIES, value)
 
     private var clientToken: String?
         get() = storage.getString(KEY_CLIENT_TOKEN)
@@ -173,6 +194,10 @@ class SpotifyPlaylistManager(
         get() = storage.getString(KEY_OAUTH_CLIENT_ID)
         set(value) = storage.putString(KEY_OAUTH_CLIENT_ID, value)
 
+    private var grantedScopes: String?
+        get() = storage.getString(KEY_GRANTED_SCOPES)
+        set(value) = storage.putString(KEY_GRANTED_SCOPES, value)
+
     private var pendingOAuthState: String?
         get() = storage.getString(KEY_PENDING_STATE)
         set(value) = storage.putString(KEY_PENDING_STATE, value)
@@ -189,9 +214,18 @@ class SpotifyPlaylistManager(
         val hasCreds = !accessToken.isNullOrBlank() || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank()
         val expiredMsg = storage.getString(KEY_EXPIRED)
         val isSignedIn = hasCreds && (tokenVerified || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank()) && expiredMsg == null
+        val scopes = grantedScopes
+        val status = when {
+            expiredMsg != null -> SpotifyLibraryStatus.AUTH_EXPIRED
+            isSignedIn && !refreshToken.isNullOrBlank() && !SpotifyOAuthPkce.hasRequiredPlaylistScopes(scopes) ->
+                SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS
+            else -> SpotifyLibraryStatus.IDLE
+        }
         return SpotifySessionState(
             isSignedIn = isSignedIn,
             isExpired = expiredMsg != null,
+            libraryStatus = status,
+            grantedScopes = scopes,
             displayName = storage.getString(KEY_PROFILE_NAME),
             handle = storage.getString(KEY_PROFILE_HANDLE),
             avatarUrl = storage.getString(KEY_PROFILE_AVATAR),
@@ -214,6 +248,9 @@ class SpotifyPlaylistManager(
                 val token = trimmed.substring(7).trim()
                 if (token.length < 20 || token in anonymousTokens) return false
                 accessToken = token
+                if (tokenExpiresAtMs == 0L) {
+                    tokenExpiresAtMs = System.currentTimeMillis() + 3_300_000L
+                }
                 storage.putString(KEY_EXPIRED, null)
             }
             "client-token" -> if (trimmed.isNotBlank()) clientToken = trimmed
@@ -240,6 +277,7 @@ class SpotifyPlaylistManager(
                     }
                     anonymousTokens.remove(tok)
                     accessToken = tok
+                    tokenExpiresAtMs = System.currentTimeMillis() + 3_300_000L
                     storage.putString(KEY_EXPIRED, null)
                     if (anon == false) tokenVerified = true
                 }
@@ -258,6 +296,46 @@ class SpotifyPlaylistManager(
                     persistSavedQueries()
                 }
             }
+            HEADER_WEB_PLAYER_PROFILE -> {
+                val obj = parseObj(trimmed) ?: return false
+                val prof = (obj.path("data", "me", "profile") as? JsonObject) ?: return false
+                val dName = prof.str("name") ?: prof.str("username") ?: return false
+                val handle = prof.str("username")
+                val avatar = largestImage(prof.path("avatar", "sources") as? JsonArray)
+                saveProfile(dName, handle, avatar, storage.getString(KEY_PROFILE_REGION), storage.getString(KEY_PROFILE_PLAN))
+                webCapturedProfile = SpotifySessionState(
+                    isSignedIn = true,
+                    libraryStatus = SpotifyLibraryStatus.IDLE,
+                    displayName = dName,
+                    handle = handle,
+                    avatarUrl = avatar,
+                    accountLabel = formatAccountLabel(dName, storage.getString(KEY_PROFILE_REGION), storage.getString(KEY_PROFILE_PLAN)),
+                )
+            }
+            HEADER_WEB_PLAYER_LIBRARY -> {
+                val obj = parseObj(trimmed) ?: return false
+                val parsedPlaylists = LinkedHashMap<String, SpotifyPlaylistSummary>()
+                var likedCount: Int? = null
+                collectPathfinderPlaylists(obj, null, parsedPlaylists) { likedCount = it }
+                val hasLibraryNode = obj.path("data", "me") is JsonObject
+                if (hasLibraryNode && (parsedPlaylists.isNotEmpty() || likedCount != null)) {
+                    val result = if ((likedCount ?: 0) <= 0 && parsedPlaylists.isEmpty()) {
+                        emptyList()
+                    } else {
+                        listOf(
+                            SpotifyPlaylistSummary(
+                                id = LIKED_COLLECTION_ID,
+                                name = "Liked Songs",
+                                ownerName = "Saved Tracks",
+                                trackCount = likedCount ?: 0,
+                                isLikedCollection = true,
+                                shareUrl = "https://open.spotify.com/collection/tracks",
+                            ),
+                        ) + parsedPlaylists.values
+                    }
+                    webCapturedPlaylists = result
+                }
+            }
         }
         return (tokenVerified && !accessToken.isNullOrBlank()) || (!spDc.isNullOrBlank() && !accessToken.isNullOrBlank())
     }
@@ -265,15 +343,21 @@ class SpotifyPlaylistManager(
     /** Extracts `sp_dc` from a semicolon-delimited WebView CookieManager string. */
     fun updateSpDcFromCookieString(cookieString: String?): Boolean {
         if (cookieString.isNullOrBlank()) return false
-        val rawSpDc = cookieString.split(';')
-            .map { it.trim() }
+        val parts = cookieString.split(';').map { it.trim() }.filter { it.contains('=') }
+        val rawSpDc = parts
             .firstOrNull { it.startsWith("sp_dc=", ignoreCase = true) }
             ?.substringAfter('=')
             ?.trim()
             ?.takeIf { it.length >= 16 }
             ?: return false
+        fullCookies = parts.joinToString("; ")
         return onCaptureHeader(HEADER_SPOTIFY_COOKIE, rawSpDc, "https://open.spotify.com/")
     }
+
+    fun isWebCaptureLibraryReady(): Boolean =
+        hasConfirmedSession() &&
+            !accessToken.isNullOrBlank() &&
+            (webCapturedPlaylists != null || (bestLibraryQuery() != null && !clientToken.isNullOrBlank()))
 
     fun hasConfirmedSession(): Boolean =
         (tokenVerified && !accessToken.isNullOrBlank()) || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank()
@@ -388,47 +472,172 @@ class SpotifyPlaylistManager(
                     return@withContext failed
                 }
                 val tokens = tokenResult.getOrThrow()
+                // Clear stale WebView capture artifacts so PKCE sessions use pure OAuth API paths
+                spDc = null
+                fullCookies = null
+                clientToken = null
+                appPlatform = null
+                appVersion = null
+                pathfinderQueries.clear()
+                persistSavedQueries()
+                webCapturedPlaylists = null
+                webCapturedProfile = null
+
                 accessToken = tokens.accessToken
                 tokens.refreshToken?.let { refreshToken = it }
                 tokenExpiresAtMs = System.currentTimeMillis() + (tokens.expiresInSec.coerceAtLeast(60L) * 1000L)
                 oauthClientId = clientId.trim()
+                grantedScopes = tokens.scope
                 storage.putString(KEY_EXPIRED, null)
                 tokenVerified = true
+
+                if (!SpotifyOAuthPkce.hasRequiredPlaylistScopes(tokens.scope)) {
+                    val permErr = SpotifySessionState(
+                        isSignedIn = true,
+                        isLoading = false,
+                        isExpired = false,
+                        libraryStatus = SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
+                        grantedScopes = tokens.scope,
+                        errorMessage = "Spotify playlist permissions were not granted. Please reconnect and allow playlist access.",
+                    )
+                    _sessionState.value = permErr
+                    return@withContext permErr
+                }
                 return@withContext verifyAndLoadPlaylists()
             }
         }
+    }
+
+    /**
+     * Explicit user-triggered Refresh: clears any temporary WebView cache, proactively
+     * refreshes expiring/expired tokens, revalidates the account, and fetches fresh playlists.
+     */
+    suspend fun refreshAndLoadPlaylists(): SpotifySessionState = withContext(Dispatchers.IO) {
+        webCapturedPlaylists = null
+        webCapturedProfile = null
+        _sessionState.update {
+            it.copy(
+                isLoading = true,
+                libraryStatus = SpotifyLibraryStatus.LOADING_PLAYLISTS,
+                statusMessage = "Refreshing Spotify session...",
+                errorMessage = null,
+            )
+        }
+        val now = System.currentTimeMillis()
+        if (!refreshToken.isNullOrBlank()) {
+            if (accessToken.isNullOrBlank() || (tokenExpiresAtMs > 0L && now >= tokenExpiresAtMs - 300_000L)) {
+                refreshOAuthTokenIfPossible()
+            }
+        } else if (!spDc.isNullOrBlank()) {
+            if (accessToken.isNullOrBlank() || (tokenExpiresAtMs > 0L && now >= tokenExpiresAtMs - 300_000L)) {
+                refreshAccessTokenFromCookie()
+            }
+        }
+        verifyAndLoadPlaylists()
     }
 
     suspend fun verifyAndLoadPlaylists(): SpotifySessionState = withContext(Dispatchers.IO) {
         _sessionState.update {
             it.copy(
                 isLoading = true,
+                libraryStatus = SpotifyLibraryStatus.LOADING_PLAYLISTS,
                 statusMessage = "Loading your playlists...",
                 errorMessage = null,
             )
         }
+        if (isOAuthPkceSession() && !SpotifyOAuthPkce.hasRequiredPlaylistScopes(grantedScopes)) {
+            val missingPerm = _sessionState.value.copy(
+                isSignedIn = true,
+                isLoading = false,
+                isExpired = false,
+                libraryStatus = SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
+                grantedScopes = grantedScopes,
+                playlists = emptyList(),
+                statusMessage = null,
+                errorMessage = "Spotify permissions are missing for reading playlists. Please reauthorize Spotify.",
+            )
+            _sessionState.value = missingPerm
+            return@withContext missingPerm
+        }
+
         val verifiedState = verifyAccountInternal()
         if (!verifiedState.isSignedIn || verifiedState.errorMessage != null) {
             val resolved = verifiedState.copy(isLoading = false, statusMessage = null)
             _sessionState.value = resolved
             return@withContext resolved
         }
-        val lists = runCatching { fetchPlaylistsInternal(limit = 500) }.getOrElse { emptyList() }
-        val updated = verifiedState.copy(
-            isLoading = false,
-            playlists = lists,
-            statusMessage = if (lists.isEmpty()) "No playlists found." else null,
-            errorMessage = null,
-        )
+
+        val updated = when (val outcome = fetchPlaylistsWithOutcome(limit = 500)) {
+            is PlaylistFetchOutcome.Success -> {
+                val lists = outcome.playlists
+                verifiedState.copy(
+                    isLoading = false,
+                    isExpired = false,
+                    libraryStatus = if (lists.isEmpty()) SpotifyLibraryStatus.EMPTY else SpotifyLibraryStatus.LOADED,
+                    grantedScopes = grantedScopes,
+                    playlists = lists,
+                    statusMessage = if (lists.isEmpty()) "No playlists found." else null,
+                    errorMessage = null,
+                )
+            }
+            is PlaylistFetchOutcome.AuthExpired -> {
+                storage.putString(KEY_EXPIRED, outcome.message)
+                tokenVerified = false
+                verifiedState.copy(
+                    isSignedIn = false,
+                    isLoading = false,
+                    isExpired = true,
+                    libraryStatus = SpotifyLibraryStatus.AUTH_EXPIRED,
+                    playlists = emptyList(),
+                    statusMessage = null,
+                    errorMessage = outcome.message,
+                )
+            }
+            is PlaylistFetchOutcome.InsufficientPermissions -> {
+                verifiedState.copy(
+                    isSignedIn = true,
+                    isLoading = false,
+                    isExpired = false,
+                    libraryStatus = SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
+                    playlists = emptyList(),
+                    statusMessage = null,
+                    errorMessage = outcome.message,
+                )
+            }
+            is PlaylistFetchOutcome.NetworkOrApiError -> {
+                verifiedState.copy(
+                    isLoading = false,
+                    libraryStatus = SpotifyLibraryStatus.NETWORK_OR_API_ERROR,
+                    statusMessage = null,
+                    errorMessage = outcome.message,
+                )
+            }
+        }
         _sessionState.value = updated
         updated
     }
 
     internal fun verifyAccountInternal(): SpotifySessionState {
         if (accessToken.isNullOrBlank() && spDc.isNullOrBlank() && refreshToken.isNullOrBlank()) {
-            return SpotifySessionState(isSignedIn = false, isLoading = false)
+            return SpotifySessionState(
+                isSignedIn = false,
+                isLoading = false,
+                libraryStatus = SpotifyLibraryStatus.IDLE,
+            )
         }
-        ensureToken()
+        val tok = ensureToken()
+        if (tok == null) {
+            val expiredMsg = "Your Spotify session expired. Please sign in again."
+            storage.putString(KEY_EXPIRED, expiredMsg)
+            tokenVerified = false
+            return SpotifySessionState(
+                isSignedIn = false,
+                isLoading = false,
+                isExpired = true,
+                libraryStatus = SpotifyLibraryStatus.AUTH_EXPIRED,
+                errorMessage = expiredMsg,
+            )
+        }
 
         val me = webApiGet("$API_BASE/me", retryRefresh = true)
         if (me != null && me.ok) {
@@ -443,6 +652,8 @@ class SpotifyPlaylistManager(
                 return SpotifySessionState(
                     isSignedIn = true,
                     isLoading = false,
+                    libraryStatus = SpotifyLibraryStatus.LOADING_PLAYLISTS,
+                    grantedScopes = grantedScopes,
                     displayName = displayName,
                     handle = id,
                     avatarUrl = avatar,
@@ -453,30 +664,57 @@ class SpotifyPlaylistManager(
             }
         }
 
-        val pfProfile = queryPathfinderProfile()
-        if (pfProfile != null) {
-            saveProfile(
-                displayName = pfProfile.displayName ?: "Spotify",
-                handle = pfProfile.handle,
-                avatar = pfProfile.avatarUrl,
-                region = pfProfile.region,
-                plan = pfProfile.planLabel,
-            )
-            return pfProfile.copy(isSignedIn = true, isLoading = false)
-        }
+        if (!isOAuthPkceSession()) {
+            val pfProfile = queryPathfinderProfile() ?: webCapturedProfile
+            if (pfProfile != null && !pfProfile.displayName.isNullOrBlank()) {
+                saveProfile(
+                    displayName = pfProfile.displayName,
+                    handle = pfProfile.handle,
+                    avatar = pfProfile.avatarUrl,
+                    region = pfProfile.region,
+                    plan = pfProfile.planLabel,
+                )
+                return pfProfile.copy(
+                    isSignedIn = true,
+                    isLoading = false,
+                    libraryStatus = SpotifyLibraryStatus.LOADING_PLAYLISTS,
+                )
+            }
 
-        val libQuery = bestLibraryQuery()
-        if (libQuery != null) {
-            val page = runPathfinder(libQuery, defaultLibraryVariables(offset = 0, limit = 1))
-            if (page?.path("data", "me") is JsonObject) {
+            val libQuery = bestLibraryQuery()
+            if (libQuery != null) {
+                val page = runPathfinder(libQuery, defaultLibraryVariables(offset = 0, limit = 1))
+                if (page?.path("data", "me") is JsonObject) {
+                    val savedName = storage.getString(KEY_PROFILE_NAME) ?: "Spotify Account"
+                    val label = storage.getString(KEY_ACCOUNT_LABEL) ?: "Spotify Connected"
+                    storage.putString(KEY_ACCOUNT_LABEL, label)
+                    storage.putString(KEY_EXPIRED, null)
+                    tokenVerified = true
+                    return SpotifySessionState(
+                        isSignedIn = true,
+                        isLoading = false,
+                        libraryStatus = SpotifyLibraryStatus.LOADING_PLAYLISTS,
+                        displayName = savedName,
+                        handle = storage.getString(KEY_PROFILE_HANDLE),
+                        avatarUrl = storage.getString(KEY_PROFILE_AVATAR),
+                        region = storage.getString(KEY_PROFILE_REGION),
+                        planLabel = storage.getString(KEY_PROFILE_PLAN),
+                        accountLabel = label,
+                    )
+                }
+            }
+
+            val capturedLists = webCapturedPlaylists
+            if (capturedLists != null) {
+                val savedName = storage.getString(KEY_PROFILE_NAME) ?: "Spotify Account"
                 val label = storage.getString(KEY_ACCOUNT_LABEL) ?: "Spotify Connected"
-                storage.putString(KEY_ACCOUNT_LABEL, label)
                 storage.putString(KEY_EXPIRED, null)
                 tokenVerified = true
                 return SpotifySessionState(
                     isSignedIn = true,
                     isLoading = false,
-                    displayName = storage.getString(KEY_PROFILE_NAME) ?: "Spotify Listener",
+                    libraryStatus = SpotifyLibraryStatus.LOADING_PLAYLISTS,
+                    displayName = savedName,
                     handle = storage.getString(KEY_PROFILE_HANDLE),
                     avatarUrl = storage.getString(KEY_PROFILE_AVATAR),
                     region = storage.getString(KEY_PROFILE_REGION),
@@ -486,93 +724,216 @@ class SpotifyPlaylistManager(
             }
         }
 
-        if (me?.code == 401 || me?.code == 403) {
-            val msg = "Spotify signed this session out. Please sign in again."
+        if (me?.code == 401) {
+            val msg = "Your Spotify session expired. Please sign in again."
             storage.putString(KEY_EXPIRED, msg)
-            return SpotifySessionState(isSignedIn = false, isLoading = false, isExpired = true, errorMessage = msg)
-        }
-
-        if (me?.code == 599 && !tokenVerified) {
+            tokenVerified = false
             return SpotifySessionState(
                 isSignedIn = false,
                 isLoading = false,
+                isExpired = true,
+                libraryStatus = SpotifyLibraryStatus.AUTH_EXPIRED,
+                errorMessage = msg,
+            )
+        }
+
+        if (me?.code == 403) {
+            return if (isOAuthPkceSession()) {
+                SpotifySessionState(
+                    isSignedIn = true,
+                    isLoading = false,
+                    isExpired = false,
+                    libraryStatus = SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
+                    grantedScopes = grantedScopes,
+                    errorMessage = "Spotify permissions are missing or restricted for this account. Please reauthorize Spotify.",
+                )
+            } else {
+                val msg = "Spotify denied session access. Please sign in to Spotify again."
+                storage.putString(KEY_EXPIRED, msg)
+                tokenVerified = false
+                SpotifySessionState(
+                    isSignedIn = false,
+                    isLoading = false,
+                    isExpired = true,
+                    libraryStatus = SpotifyLibraryStatus.AUTH_EXPIRED,
+                    errorMessage = msg,
+                )
+            }
+        }
+
+        if (me?.code == 599) {
+            val hasStoredProfile = tokenVerified && !storage.getString(KEY_PROFILE_NAME).isNullOrBlank()
+            return SpotifySessionState(
+                isSignedIn = hasStoredProfile,
+                isLoading = false,
+                libraryStatus = SpotifyLibraryStatus.NETWORK_OR_API_ERROR,
+                grantedScopes = grantedScopes,
+                displayName = if (hasStoredProfile) storage.getString(KEY_PROFILE_NAME) else null,
+                handle = if (hasStoredProfile) storage.getString(KEY_PROFILE_HANDLE) else null,
+                avatarUrl = if (hasStoredProfile) storage.getString(KEY_PROFILE_AVATAR) else null,
+                region = if (hasStoredProfile) storage.getString(KEY_PROFILE_REGION) else null,
+                planLabel = if (hasStoredProfile) storage.getString(KEY_PROFILE_PLAN) else null,
+                accountLabel = if (hasStoredProfile) storage.getString(KEY_ACCOUNT_LABEL) else null,
                 errorMessage = "Internet connection unavailable.",
             )
         }
 
-        if (tokenVerified && (!accessToken.isNullOrBlank() || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank())) {
+        if (me != null && !me.ok) {
+            val msg = if (me.code == 429) {
+                "Spotify rate limit reached. Please wait a moment and tap Refresh."
+            } else {
+                "Spotify returned an error (HTTP ${me.code}). Please tap Refresh."
+            }
+            val hasStoredProfile = tokenVerified && !storage.getString(KEY_PROFILE_NAME).isNullOrBlank()
             return SpotifySessionState(
-                isSignedIn = true,
+                isSignedIn = hasStoredProfile,
                 isLoading = false,
-                displayName = storage.getString(KEY_PROFILE_NAME) ?: "Spotify Listener",
-                handle = storage.getString(KEY_PROFILE_HANDLE),
-                avatarUrl = storage.getString(KEY_PROFILE_AVATAR),
-                region = storage.getString(KEY_PROFILE_REGION),
-                planLabel = storage.getString(KEY_PROFILE_PLAN),
-                accountLabel = storage.getString(KEY_ACCOUNT_LABEL) ?: "Signed in",
-                errorMessage = if (me?.code == 599) "Internet connection unavailable." else null,
+                libraryStatus = SpotifyLibraryStatus.NETWORK_OR_API_ERROR,
+                grantedScopes = grantedScopes,
+                displayName = if (hasStoredProfile) storage.getString(KEY_PROFILE_NAME) else null,
+                accountLabel = if (hasStoredProfile) storage.getString(KEY_ACCOUNT_LABEL) else null,
+                errorMessage = msg,
             )
         }
 
         val msg = "Authentication failed. Please sign in with Spotify again."
         storage.putString(KEY_EXPIRED, msg)
-        return SpotifySessionState(isSignedIn = false, isLoading = false, isExpired = true, errorMessage = msg)
+        tokenVerified = false
+        return SpotifySessionState(
+            isSignedIn = false,
+            isLoading = false,
+            isExpired = true,
+            libraryStatus = SpotifyLibraryStatus.AUTH_EXPIRED,
+            errorMessage = msg,
+        )
     }
 
     suspend fun fetchPlaylists(limit: Int = 500): List<SpotifyPlaylistSummary> = withContext(Dispatchers.IO) {
         fetchPlaylistsInternal(limit)
     }
 
-    internal fun fetchPlaylistsInternal(limit: Int = 500): List<SpotifyPlaylistSummary> {
-        ensureToken() ?: return emptyList()
+    internal fun fetchPlaylistsInternal(limit: Int = 500): List<SpotifyPlaylistSummary> =
+        (fetchPlaylistsWithOutcome(limit) as? PlaylistFetchOutcome.Success)?.playlists.orEmpty()
+
+    internal fun fetchPlaylistsWithOutcome(limit: Int = 500): PlaylistFetchOutcome {
+        ensureToken() ?: return PlaylistFetchOutcome.AuthExpired("Your Spotify session expired. Please sign in again.")
         val maxItems = limit.coerceIn(1, 500)
 
-        // 1. Pathfinder first (works on restricted web-player tokens & includes folders flattened)
-        bestLibraryQuery()?.let { query ->
-            val pf = readPlaylistsViaPathfinder(query, maxItems)
-            if (!pf.isNullOrEmpty()) return pf
+        if (!isOAuthPkceSession()) {
+            // 1. Pathfinder first for WebView sessions (works on restricted web-player tokens & includes folders flattened)
+            bestLibraryQuery()?.let { query ->
+                val pf = readPlaylistsViaPathfinder(query, maxItems)
+                if (pf != null) return PlaylistFetchOutcome.Success(pf)
+            }
         }
 
-        // 2. Fallback: Spotify Web API
-        val likedTotal = webApiGetJson("$API_BASE/me/tracks?limit=1")?.num("total")?.toInt() ?: 0
-        val playlistsOnly = mutableListOf<SpotifyPlaylistSummary>()
-        var next: String? = "$API_BASE/me/playlists?limit=50"
+        // 2. Spotify Web API (primary for OAuth PKCE; fallback for WebView tokens)
+        val webOutcome = readPlaylistsViaWebApiWithOutcome(maxItems)
+        if (webOutcome is PlaylistFetchOutcome.Success) {
+            return webOutcome
+        }
+
+        // 3. If WebView captured live libraryV3 playlists during this sign-in and Pathfinder/Web API failed, use captured snapshot
+        if (!isOAuthPkceSession()) {
+            webCapturedPlaylists?.let { captured ->
+                return PlaylistFetchOutcome.Success(captured.take(maxItems + 1))
+            }
+        }
+
+        return webOutcome
+    }
+
+    private fun readPlaylistsViaWebApiWithOutcome(maxItems: Int): PlaylistFetchOutcome {
+        val playlistsMap = LinkedHashMap<String, SpotifyPlaylistSummary>()
+        val visitedUrls = mutableSetOf<String>()
+        var next: String? = "$API_BASE/me/playlists?limit=50&offset=0"
         var pages = 0
-        while (next != null && pages++ < MAX_PAGES && playlistsOnly.size < maxItems) {
-            val page = webApiGetJson(next) ?: break
-            (page["items"] as? JsonArray).orEmpty().forEach { elem ->
-                val p = elem as? JsonObject ?: return@forEach
-                val id = p.str("id") ?: return@forEach
-                val name = p.str("name") ?: "Untitled playlist"
-                val owner = p.obj("owner")
-                val ownerName = owner?.str("display_name") ?: owner?.str("id").orEmpty()
-                val count = (p.obj("tracks") ?: p.obj("items"))?.num("total")?.toInt() ?: 0
-                playlistsOnly += SpotifyPlaylistSummary(
-                    id = id,
-                    name = name,
-                    ownerName = ownerName,
-                    trackCount = count,
-                    artworkUrl = largestImage(p["images"] as? JsonArray),
-                    isLikedCollection = false,
-                    shareUrl = p.obj("external_urls")?.str("spotify") ?: shareUrlFor("playlist", id),
+
+        while (next != null && pages++ < MAX_PAGES && playlistsMap.size < maxItems) {
+            val currentUrl = next
+            if (!visitedUrls.add(currentUrl)) break
+            val res = webApiGet(currentUrl, retryRefresh = true)
+                ?: return PlaylistFetchOutcome.AuthExpired("Your Spotify session expired. Please sign in again.")
+
+            when (res.code) {
+                401 -> return PlaylistFetchOutcome.AuthExpired("Your Spotify session expired. Please sign in again.")
+                403 -> return PlaylistFetchOutcome.InsufficientPermissions(
+                    "Spotify permissions are missing to read your playlists. Please reconnect and approve playlist access.",
+                )
+                429 -> return PlaylistFetchOutcome.NetworkOrApiError(
+                    "Spotify is rate limiting requests right now. Please wait a moment and tap Refresh.",
+                )
+                599 -> return PlaylistFetchOutcome.NetworkOrApiError("Internet connection unavailable.")
+            }
+            if (!res.ok) {
+                return PlaylistFetchOutcome.NetworkOrApiError(
+                    "Spotify returned an error (HTTP ${res.code}) while loading playlists.",
                 )
             }
-            next = page.str("next")?.takeIf { it.startsWith(API_BASE) }
+
+            val page = parseObj(res.bodyText)
+                ?: return PlaylistFetchOutcome.NetworkOrApiError("Could not parse Spotify playlists response.")
+            val items = page["items"] as? JsonArray
+                ?: return PlaylistFetchOutcome.NetworkOrApiError("Spotify playlists response was missing expected items.")
+
+            items.forEach { elem ->
+                val p = elem as? JsonObject ?: return@forEach
+                val id = p.str("id")?.takeIf { it.isNotBlank() } ?: return@forEach
+                val name = p.str("name")?.takeIf { it.isNotBlank() } ?: "Untitled playlist"
+                val owner = p.obj("owner")
+                val ownerName = owner?.str("display_name")?.takeIf { it.isNotBlank() }
+                    ?: owner?.str("id").orEmpty()
+                val count = (p.obj("tracks") ?: p.obj("items"))?.num("total")?.toInt() ?: 0
+                playlistsMap.getOrPut(id) {
+                    SpotifyPlaylistSummary(
+                        id = id,
+                        name = name,
+                        ownerName = ownerName,
+                        trackCount = count,
+                        artworkUrl = largestImage(p["images"] as? JsonArray),
+                        isLikedCollection = false,
+                        shareUrl = p.obj("external_urls")?.str("spotify") ?: shareUrlFor("playlist", id),
+                    )
+                }
+            }
+
+            val nextUrl = page.str("next")?.takeIf { it.startsWith(API_BASE) }
+            if (nextUrl != null) {
+                next = nextUrl
+            } else {
+                val total = page.num("total")?.toInt()
+                val offset = page.num("offset")?.toInt() ?: 0
+                next = if (total != null && items.isNotEmpty() && offset + items.size < total) {
+                    "$API_BASE/me/playlists?limit=50&offset=${offset + items.size}"
+                } else {
+                    null
+                }
+            }
         }
+
+        val likedRes = webApiGet("$API_BASE/me/tracks?limit=1", retryRefresh = true)
+        val likedObj = if (likedRes != null && likedRes.ok) parseObj(likedRes.bodyText) else null
+        val likedTotal = likedObj?.num("total")?.toInt() ?: 0
+
+        val playlistsOnly = playlistsMap.values.toList()
         if (likedTotal <= 0 && playlistsOnly.isEmpty()) {
-            return emptyList()
+            return PlaylistFetchOutcome.Success(emptyList())
         }
-        val result = ArrayList<SpotifyPlaylistSummary>(playlistsOnly.size + 1)
-        result += SpotifyPlaylistSummary(
-            id = LIKED_COLLECTION_ID,
-            name = "Liked Songs",
-            ownerName = "Saved Tracks",
-            trackCount = likedTotal,
-            isLikedCollection = true,
-            shareUrl = "https://open.spotify.com/collection/tracks",
-        )
+
+        val includeLiked = likedTotal > 0 || (likedRes?.ok == true && playlistsOnly.isNotEmpty())
+        val result = ArrayList<SpotifyPlaylistSummary>(playlistsOnly.size + if (includeLiked) 1 else 0)
+        if (includeLiked) {
+            result += SpotifyPlaylistSummary(
+                id = LIKED_COLLECTION_ID,
+                name = "Liked Songs",
+                ownerName = "Saved Tracks",
+                trackCount = likedTotal,
+                isLikedCollection = true,
+                shareUrl = "https://open.spotify.com/collection/tracks",
+            )
+        }
         result += playlistsOnly
-        return result
+        return PlaylistFetchOutcome.Success(result)
     }
 
     suspend fun fetchPlaylistTracks(playlist: SpotifyPlaylistSummary): List<SpotifyTrackMetadata> =
@@ -580,15 +941,54 @@ class SpotifyPlaylistManager(
             fetchPlaylistTracksInternal(playlist)
         }
 
+    suspend fun fetchPlaylistTracksOutcome(playlist: SpotifyPlaylistSummary): TrackFetchOutcome =
+        withContext(Dispatchers.IO) {
+            fetchPlaylistTracksWithOutcomeInternal(playlist)
+        }
+
+    internal fun fetchPlaylistTracksWithOutcomeInternal(playlist: SpotifyPlaylistSummary): TrackFetchOutcome {
+        val tok = ensureToken()
+        if (tok == null && playlist.isLikedCollection) {
+            return TrackFetchOutcome.AuthExpired("Your Spotify session expired. Please sign in again.")
+        }
+
+        if (tok != null) {
+            if (!isOAuthPkceSession()) {
+                val pfCandidates = if (playlist.isLikedCollection) likedQueries() else playlistQueries()
+                for (query in pfCandidates) {
+                    val tracks = readTracksViaPathfinder(query, playlist)
+                    if (tracks != null && (tracks.isNotEmpty() || playlist.trackCount == 0)) {
+                        return if (tracks.isEmpty()) TrackFetchOutcome.Empty() else TrackFetchOutcome.Success(tracks)
+                    }
+                }
+            }
+
+            val (webTracks, webFailure) = readPlaylistTracksViaWebApiWithFailure(playlist)
+            if (webTracks.isNotEmpty()) return TrackFetchOutcome.Success(webTracks)
+            if (webFailure != null && playlist.trackCount > 0) return webFailure
+        }
+
+        if (!playlist.isLikedCollection) {
+            val embed = resolveViaEmbed("playlist", playlist.id)
+            if (embed != null && embed.tracks.isNotEmpty()) {
+                return TrackFetchOutcome.Success(embed.tracks)
+            }
+        }
+
+        return if (playlist.trackCount == 0) TrackFetchOutcome.Empty() else TrackFetchOutcome.Empty("No playable tracks found in this playlist.")
+    }
+
     internal fun fetchPlaylistTracksInternal(playlist: SpotifyPlaylistSummary): List<SpotifyTrackMetadata> {
         ensureToken()
 
-        // 1. Pathfinder GraphQL pagination
-        val pfCandidates = if (playlist.isLikedCollection) likedQueries() else playlistQueries()
-        for (query in pfCandidates) {
-            val tracks = readTracksViaPathfinder(query, playlist)
-            if (tracks != null && (tracks.isNotEmpty() || playlist.trackCount == 0)) {
-                return tracks
+        if (!isOAuthPkceSession()) {
+            // 1. Pathfinder GraphQL pagination
+            val pfCandidates = if (playlist.isLikedCollection) likedQueries() else playlistQueries()
+            for (query in pfCandidates) {
+                val tracks = readTracksViaPathfinder(query, playlist)
+                if (tracks != null && (tracks.isNotEmpty() || playlist.trackCount == 0)) {
+                    return tracks
+                }
             }
         }
 
@@ -660,8 +1060,16 @@ class SpotifyPlaylistManager(
         pathfinderQueries.clear()
         cachedAnonToken = null
         cachedAnonExpiryMs = 0L
-        _sessionState.value = SpotifySessionState(isSignedIn = false)
+        webCapturedPlaylists = null
+        webCapturedProfile = null
+        _sessionState.value = SpotifySessionState(
+            isSignedIn = false,
+            libraryStatus = SpotifyLibraryStatus.IDLE,
+        )
     }
+
+    private fun isOAuthPkceSession(): Boolean =
+        !refreshToken.isNullOrBlank() || !oauthClientId.isNullOrBlank()
 
     private fun resolvePlaylistViaApi(id: String, token: String): ResolvedSpotifyLink? {
         val markets = candidateMarkets()
@@ -878,27 +1286,50 @@ class SpotifyPlaylistManager(
             ?: root.obj("entity")
     }
 
-    private fun readPlaylistTracksViaWebApi(playlist: SpotifyPlaylistSummary): List<SpotifyTrackMetadata> {
-        val markets = candidateMarkets()
+    private fun readPlaylistTracksViaWebApi(playlist: SpotifyPlaylistSummary): List<SpotifyTrackMetadata> =
+        readPlaylistTracksViaWebApiWithFailure(playlist).first
+
+    private fun readPlaylistTracksViaWebApiWithFailure(
+        playlist: SpotifyPlaylistSummary,
+    ): Pair<List<SpotifyTrackMetadata>, TrackFetchOutcome?> {
+        val markets = candidateMarkets() + listOf("")
+        var lastFailure: TrackFetchOutcome? = null
         for (market in markets) {
+            val marketQuery = if (market.isNotBlank()) "&market=$market" else ""
             val tracks = mutableListOf<SpotifyTrackMetadata>()
             var next: String? = if (playlist.isLikedCollection) {
-                "$API_BASE/me/tracks?limit=50&market=$market"
+                "$API_BASE/me/tracks?limit=50$marketQuery"
             } else {
-                "$API_BASE/playlists/${playlist.id}/tracks?limit=100&market=$market"
+                "$API_BASE/playlists/${playlist.id}/tracks?limit=100$marketQuery"
             }
             var triedItems = playlist.isLikedCollection
             var pages = 0
             while (next != null && pages++ < MAX_PAGES) {
-                val res = webApiGet(next, retryRefresh = true) ?: break
+                val res = webApiGet(next, retryRefresh = true)
+                if (res == null) {
+                    lastFailure = TrackFetchOutcome.AuthExpired("Your Spotify session expired. Please sign in again.")
+                    break
+                }
                 if ((res.code == 403 || res.code == 404) && !triedItems) {
                     triedItems = true
-                    next = "$API_BASE/playlists/${playlist.id}/items?limit=100&market=$market"
+                    next = "$API_BASE/playlists/${playlist.id}/items?limit=100$marketQuery"
                     continue
                 }
-                if (!res.ok) break
+                if (!res.ok) {
+                    lastFailure = when (res.code) {
+                        401 -> TrackFetchOutcome.AuthExpired("Your Spotify session expired. Please sign in again.")
+                        403 -> TrackFetchOutcome.InsufficientPermissions("Missing permissions to read tracks for this playlist.")
+                        599 -> TrackFetchOutcome.NetworkOrApiError("Internet connection unavailable.")
+                        else -> TrackFetchOutcome.NetworkOrApiError("Spotify returned HTTP ${res.code} while loading tracks.")
+                    }
+                    break
+                }
                 triedItems = true
-                val page = parseObj(res.bodyText) ?: break
+                val page = parseObj(res.bodyText)
+                if (page == null) {
+                    lastFailure = TrackFetchOutcome.NetworkOrApiError("Could not parse Spotify track list.")
+                    break
+                }
                 (page["items"] as? JsonArray).orEmpty().forEach { elem ->
                     val entry = elem as? JsonObject ?: return@forEach
                     val tObj = entry.obj("track") ?: entry.obj("item") ?: return@forEach
@@ -906,9 +1337,12 @@ class SpotifyPlaylistManager(
                 }
                 next = page.str("next")?.takeIf { it.startsWith(API_BASE) }
             }
-            if (tracks.isNotEmpty()) return tracks
+            if (tracks.isNotEmpty()) return tracks to null
+            if (lastFailure is TrackFetchOutcome.AuthExpired || lastFailure is TrackFetchOutcome.NetworkOrApiError) {
+                return emptyList<SpotifyTrackMetadata>() to lastFailure
+            }
         }
-        return emptyList()
+        return emptyList<SpotifyTrackMetadata>() to lastFailure
     }
 
     private fun readPlaylistsViaPathfinder(query: SavedQuery, maxItems: Int): List<SpotifyPlaylistSummary>? {
@@ -996,7 +1430,7 @@ class SpotifyPlaylistManager(
         )
     }
 
-    private fun runPathfinder(query: SavedQuery, variables: JsonObject): JsonObject? {
+    private fun runPathfinder(query: SavedQuery, variables: JsonObject, retryOnAuth: Boolean = true): JsonObject? {
         val token = ensureToken() ?: return null
         val ct = ensureClientToken()
         val extensions = buildJsonObject {
@@ -1036,6 +1470,12 @@ class SpotifyPlaylistManager(
                 httpClient.execute(SpotifyHttpRequest(url = url, headers = headers))
             }
         }.getOrNull() ?: return null
+        if (resp.code == 401 && retryOnAuth) {
+            clientToken = null
+            if (refreshOAuthTokenIfPossible() || refreshAccessTokenFromCookie()) {
+                return runPathfinder(query, variables, retryOnAuth = false)
+            }
+        }
         if (!resp.ok) return null
         val obj = parseObj(resp.bodyText) ?: return null
         return if (obj["data"] is JsonObject) obj else null
@@ -1044,12 +1484,14 @@ class SpotifyPlaylistManager(
     private fun ensureToken(): String? {
         val current = accessToken?.takeIf { it.isNotBlank() }
         val expiresAt = tokenExpiresAtMs
-        if (current != null && (expiresAt == 0L || System.currentTimeMillis() < expiresAt - 60_000L)) {
+        val now = System.currentTimeMillis()
+        if (current != null && (expiresAt == 0L || now < expiresAt - 60_000L)) {
             return current
         }
         if (refreshOAuthTokenIfPossible()) return accessToken
-        if (current != null) return current
-        return if (refreshAccessTokenFromCookie()) accessToken else null
+        if (refreshAccessTokenFromCookie()) return accessToken
+        if (current != null && (expiresAt == 0L || now < expiresAt)) return current
+        return null
     }
 
     internal fun refreshOAuthTokenIfPossible(): Boolean {
@@ -1063,6 +1505,7 @@ class SpotifyPlaylistManager(
         ).getOrNull() ?: return false
         accessToken = refreshed.accessToken
         refreshed.refreshToken?.let { refreshToken = it }
+        refreshed.scope?.let { grantedScopes = it }
         tokenExpiresAtMs = System.currentTimeMillis() + (refreshed.expiresInSec.coerceAtLeast(60L) * 1000L)
         storage.putString(KEY_EXPIRED, null)
         tokenVerified = true
@@ -1071,8 +1514,9 @@ class SpotifyPlaylistManager(
 
     internal fun refreshAccessTokenFromCookie(): Boolean {
         val cookie = spDc?.takeIf { it.isNotBlank() } ?: return false
+        val cookieHeader = fullCookies?.takeIf { it.contains("sp_dc=", ignoreCase = true) } ?: "sp_dc=$cookie"
         val headers = mapOf(
-            "Cookie" to "sp_dc=$cookie",
+            "Cookie" to cookieHeader,
             "User-Agent" to DESKTOP_USER_AGENT,
             "Accept" to "application/json",
             "Origin" to "https://open.spotify.com",
@@ -1092,6 +1536,7 @@ class SpotifyPlaylistManager(
             val anon = (obj?.get("isAnonymous") as? JsonPrimitive)?.booleanOrNull
             if (tok != null && anon != true) {
                 accessToken = tok
+                tokenExpiresAtMs = System.currentTimeMillis() + 3_300_000L
                 obj.str("clientId")?.let { clientId = it }
                 storage.putString(KEY_EXPIRED, null)
                 tokenVerified = true
@@ -1113,6 +1558,7 @@ class SpotifyPlaylistManager(
             val anon = (session?.get("isAnonymous") as? JsonPrimitive)?.booleanOrNull
             if (tok != null && anon != true) {
                 accessToken = tok
+                tokenExpiresAtMs = System.currentTimeMillis() + 3_300_000L
                 session.str("clientId")?.let { clientId = it }
                 storage.putString(KEY_EXPIRED, null)
                 tokenVerified = true
@@ -1278,7 +1724,9 @@ class SpotifyPlaylistManager(
                         ?: ""
                     val cover = largestImage((element.path("images", "items") as? JsonArray)?.firstOrNull()?.path("sources") as? JsonArray)
                         .ifBlank { largestImage(element["images"] as? JsonArray) }
-                    val count = (element.obj("content") ?: element.obj("tracks"))?.num("totalCount")?.toInt() ?: 0
+                    val count = (element.obj("content") ?: element.obj("tracks"))?.num("totalCount")?.toInt()
+                        ?: element.num("totalCount")?.toInt()
+                        ?: 0
                     out.getOrPut(pid) {
                         SpotifyPlaylistSummary(
                             id = pid,
@@ -1488,6 +1936,7 @@ class SpotifyPlaylistManager(
 
     private fun largestImage(array: JsonArray?): String = array.orEmpty()
         .mapNotNull { it as? JsonObject }
+        .filter { !it.str("url").isNullOrBlank() }
         .maxByOrNull { it.num("width") ?: 0L }
         ?.str("url")
         .orEmpty()
@@ -1518,6 +1967,8 @@ class SpotifyPlaylistManager(
         const val LIKED_COLLECTION_ID = "spotify:liked"
         const val HEADER_SPOTIFY_TOKEN = "reven-spotify-token"
         const val HEADER_WEB_PLAYER_QUERY = "reven-web-player-query"
+        const val HEADER_WEB_PLAYER_LIBRARY = "reven-web-player-library"
+        const val HEADER_WEB_PLAYER_PROFILE = "reven-web-player-profile"
         const val HEADER_SPOTIFY_COOKIE = "reven-spotify-cookie"
 
         const val SPOTIFY_LOGIN_URL = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
@@ -1561,6 +2012,7 @@ class SpotifyPlaylistManager(
 
         private const val KEY_ACCESS_TOKEN = "sp_access_token"
         private const val KEY_SP_DC = "sp_dc"
+        private const val KEY_FULL_COOKIES = "sp_full_cookies"
         private const val KEY_CLIENT_TOKEN = "sp_client_token"
         private const val KEY_CLIENT_ID = "sp_client_id"
         private const val KEY_CLIENT_VERSION = "sp_client_version"
@@ -1578,12 +2030,14 @@ class SpotifyPlaylistManager(
         private const val KEY_REFRESH_TOKEN = "sp_refresh_token"
         private const val KEY_TOKEN_EXPIRES_AT = "sp_token_expires_at"
         private const val KEY_OAUTH_CLIENT_ID = "sp_oauth_client_id"
+        private const val KEY_GRANTED_SCOPES = "sp_granted_scopes"
         private const val KEY_PENDING_STATE = "sp_oauth_pending_state"
         private const val KEY_PENDING_VERIFIER = "sp_oauth_pending_verifier"
 
         private val ALL_STORAGE_KEYS = listOf(
             KEY_ACCESS_TOKEN,
             KEY_SP_DC,
+            KEY_FULL_COOKIES,
             KEY_CLIENT_TOKEN,
             KEY_CLIENT_ID,
             KEY_CLIENT_VERSION,
@@ -1601,6 +2055,7 @@ class SpotifyPlaylistManager(
             KEY_REFRESH_TOKEN,
             KEY_TOKEN_EXPIRES_AT,
             KEY_OAUTH_CLIENT_ID,
+            KEY_GRANTED_SCOPES,
             KEY_PENDING_STATE,
             KEY_PENDING_VERIFIER,
         )
