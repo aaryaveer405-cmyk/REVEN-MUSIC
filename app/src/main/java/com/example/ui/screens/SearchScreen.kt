@@ -30,10 +30,11 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,7 +104,10 @@ fun SearchScreen(
     onExternalPlaylistClick: (Playlist) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
-    var activeFilter by remember { mutableStateOf(SearchFilter.ALL) }
+    var activeFilterName by rememberSaveable { mutableStateOf(SearchFilter.ALL.name) }
+    val activeFilter = remember(activeFilterName) {
+        SearchFilter.entries.firstOrNull { it.name == activeFilterName } ?: SearchFilter.ALL
+    }
     var isSearchFocused by remember { mutableStateOf(false) }
 
     val moodsAndMoments = remember {
@@ -279,7 +284,7 @@ fun SearchScreen(
                         color = if (selected) Color(0xFFE5E5EA) else Color(0xFF1A1A1E),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .clickable { activeFilter = filter }
+                            .clickable { activeFilterName = filter.name }
                             .testTag("search_filter_${filter.name.lowercase()}"),
                     ) {
                         Text(
@@ -291,6 +296,17 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+
+        if (searchState.isSearching && hasResults) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.onBackground,
+                trackColor = Color(0xFF1A1A1E),
+            )
         }
 
         LazyColumn(
@@ -419,25 +435,34 @@ fun SearchScreen(
                 }
             }
 
-            if (searchState.isSearching) {
-                item(key = "searching") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(36.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.onBackground)
-                    }
+            if (searchState.isSearching && !hasResults) {
+                item(key = "searching_skeleton") {
+                    SearchLoadingSkeleton()
                 }
             } else if (searchState.errorMessage != null && !hasResults) {
                 item(key = "search_error") {
-                    Text(
-                        text = searchState.errorMessage,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = searchState.errorMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (searchState.query.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { onSubmitSearch(searchState.query) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("search_retry_button"),
+                            ) {
+                                Text("Retry", color = MaterialTheme.colorScheme.onBackground)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -699,6 +724,57 @@ private fun MoodGenreGridCard(
                     .offset(x = 0.dp, y = 0.dp)
                     .rotate(-12f),
             )
+        }
+    }
+}
+
+@Composable
+private fun SearchLoadingSkeleton() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("search_loading_skeleton"),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = "Searching catalog...",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        repeat(6) { idx ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1A1A20)),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx % 2 == 0) 0.68f else 0.52f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF1F1F26)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (idx % 2 == 0) 0.42f else 0.34f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF17171D)),
+                    )
+                }
+            }
         }
     }
 }

@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,9 +122,15 @@ fun LibraryScreen(
     onAlbumClick: (Album) -> Unit,
 ) {
     val perfConfig = LocalPerformanceConfig.current
-    var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
-    var sortOrder by remember { mutableStateOf(LibrarySortOrder.RECENT) }
-    var libraryQuery by remember { mutableStateOf("") }
+    var selectedFilterName by rememberSaveable { mutableStateOf(LibraryFilter.ALL.name) }
+    val selectedFilter = remember(selectedFilterName) {
+        LibraryFilter.entries.firstOrNull { it.name == selectedFilterName } ?: LibraryFilter.ALL
+    }
+    var sortOrderName by rememberSaveable { mutableStateOf(LibrarySortOrder.RECENT.name) }
+    val sortOrder = remember(sortOrderName) {
+        LibrarySortOrder.entries.firstOrNull { it.name == sortOrderName } ?: LibrarySortOrder.RECENT
+    }
+    var libraryQuery by rememberSaveable { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
 
     val allLibrarySongs = remember(likedTracks, downloadedTracks, playlists) {
@@ -350,7 +357,7 @@ fun LibraryScreen(
                                 color = if (active) Color.Transparent else Color.White.copy(alpha = 0.08f),
                                 shape = RoundedCornerShape(50),
                             )
-                            .clickable { selectedFilter = filter }
+                            .clickable { selectedFilterName = filter.name }
                             .testTag("library_filter_${filter.name.lowercase()}"),
                     ) {
                         Text(
@@ -623,7 +630,7 @@ fun LibraryScreen(
                         LibrarySortChipsRow(
                             selected = sortOrder,
                             options = LibrarySortOrder.entries,
-                            onSelect = { sortOrder = it },
+                            onSelect = { sortOrderName = it.name },
                         )
                     }
                     if (sortedLocalAndDownloaded.isEmpty()) {
@@ -695,7 +702,7 @@ fun LibraryScreen(
                         LibrarySortChipsRow(
                             selected = sortOrder,
                             options = LibrarySortOrder.entries,
-                            onSelect = { sortOrder = it },
+                            onSelect = { sortOrderName = it.name },
                         )
                     }
                     if (sortedSongs.isEmpty()) {
@@ -727,7 +734,7 @@ fun LibraryScreen(
                         LibrarySortChipsRow(
                             selected = if (sortOrder == LibrarySortOrder.ARTIST) LibrarySortOrder.RECENT else sortOrder,
                             options = listOf(LibrarySortOrder.RECENT, LibrarySortOrder.TITLE_AZ),
-                            onSelect = { sortOrder = it },
+                            onSelect = { sortOrderName = it.name },
                         )
                     }
                     if (sortedPlaylists.isEmpty()) {

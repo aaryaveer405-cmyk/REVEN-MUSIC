@@ -190,7 +190,8 @@ internal object ServiceWebViewHelper {
         val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = u.host?.lowercase(Locale.US).orEmpty()
         val path = u.path?.lowercase(Locale.US).orEmpty()
-        return host == "accounts.spotify.com" && (path.startsWith("/login") || path.startsWith("/authorize"))
+        return host == "accounts.spotify.com" &&
+            (path.startsWith("/login") || path.startsWith("/authorize") || path.contains("/login") || path.contains("/authorize"))
     }
 
     fun isYouTubeMusicOrigin(url: String): Boolean {
@@ -746,6 +747,16 @@ fun ServiceCaptureDialog(
         }
     }
 
+    LaunchedEffect(isLoading, hasRenderedFirstPage, loadError, service) {
+        if (isLoading && !hasRenderedFirstPage && loadError == null) {
+            delay(20_000L)
+            if (isLoading && !hasRenderedFirstPage && loadError == null) {
+                loadError = "Unable to reach ${service.displayName} sign-in. Check your internet connection or tap Retry."
+                isLoading = false
+            }
+        }
+    }
+
     DisposableEffect(service) {
         onDispose {
             destroyWebViewLater(popupWebView)
@@ -802,12 +813,18 @@ fun ServiceCaptureDialog(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF1DB954)),
+                            .background(service.accentColor),
                         contentAlignment = Alignment.Center,
                     ) {
-                        SpotifyBrandIcon(
-                            modifier = Modifier.size(18.dp),
-                        )
+                        if (service == ImportService.SPOTIFY) {
+                            SpotifyBrandIcon(modifier = Modifier.size(18.dp))
+                        } else {
+                            Text(
+                                text = service.displayName.take(1),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1043,17 +1060,23 @@ fun ServiceCaptureDialog(
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     isLoading = true
                                     loadError = null
-                                    if (!url.isNullOrBlank()) {
+                                    if (!url.isNullOrBlank() && url != "about:blank") {
                                         activeUrl = url
                                         currentHost = Uri.parse(url).host ?: currentHost
                                     }
                                     view?.evaluateJavascript(buildServiceCaptureHookJs(config), null)
                                 }
 
+                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                    if (!url.isNullOrBlank() && url != "about:blank" && loadError == null) {
+                                        hasRenderedFirstPage = true
+                                    }
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     isLoading = false
-                                    hasRenderedFirstPage = true
-                                    if (!url.isNullOrBlank()) {
+                                    if (!url.isNullOrBlank() && url != "about:blank") {
+                                        hasRenderedFirstPage = true
                                         activeUrl = url
                                         currentHost = Uri.parse(url).host ?: currentHost
                                         maybeToggleSpotifyDesktop(view, url)

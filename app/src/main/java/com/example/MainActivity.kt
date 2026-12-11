@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import com.example.data.remote.SpotifyOAuthPkce
 import com.example.ui.RevenApp
 import com.example.ui.RevenViewModel
 import com.example.ui.performance.FrameRateCapController
@@ -18,8 +19,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         frameRateCapController = FrameRateCapController(this).also { it.attach() }
+        dispatchOAuthIntent(intent)
         setContent {
             RevenApp(viewModel = viewModel)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchOAuthIntent(intent)
+    }
+
+    private fun dispatchOAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (SpotifyOAuthPkce.isSpotifyCallbackUri(data)) {
+            viewModel.handleSpotifyOAuthRedirect(data)
+            intent.data = null
         }
     }
 

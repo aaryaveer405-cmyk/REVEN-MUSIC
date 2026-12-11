@@ -12,6 +12,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 /**
  * Public unauthenticated Deezer catalog provider for rich mainstream metadata,
@@ -20,13 +21,21 @@ import java.net.URLEncoder
 class DeezerProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvider {
     override val providerName: String = "Deezer Catalog"
 
-    private suspend fun getJson(url: String): JSONObject? = withContext(Dispatchers.IO) {
+    private val searchClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(3200, TimeUnit.MILLISECONDS)
+            .readTimeout(3200, TimeUnit.MILLISECONDS)
+            .callTimeout(5000, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private suspend fun getJson(url: String, client: OkHttpClient = okHttpClient): JSONObject? = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .build()
         runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) null else JSONObject(resp.body?.string().orEmpty())
             }
         }.getOrNull()
@@ -94,14 +103,14 @@ class DeezerProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
     override suspend fun searchTracks(query: String, limit: Int): List<Track> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJson("https://api.deezer.com/search/track?q=$enc&limit=$limit") ?: return emptyList()
+        val json = getJson("https://api.deezer.com/search/track?q=$enc&limit=$limit", client = searchClient) ?: return emptyList()
         return parseTracks(json.optJSONArray("data"))
     }
 
     override suspend fun searchArtists(query: String, limit: Int): List<Artist> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJson("https://api.deezer.com/search/artist?q=$enc&limit=$limit") ?: return emptyList()
+        val json = getJson("https://api.deezer.com/search/artist?q=$enc&limit=$limit", client = searchClient) ?: return emptyList()
         val arr = json.optJSONArray("data") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
@@ -124,7 +133,7 @@ class DeezerProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJson("https://api.deezer.com/search/album?q=$enc&limit=$limit") ?: return emptyList()
+        val json = getJson("https://api.deezer.com/search/album?q=$enc&limit=$limit", client = searchClient) ?: return emptyList()
         val arr = json.optJSONArray("data") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
@@ -150,7 +159,7 @@ class DeezerProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
     override suspend fun searchPlaylists(query: String, limit: Int): List<Playlist> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJson("https://api.deezer.com/search/playlist?q=$enc&limit=$limit") ?: return emptyList()
+        val json = getJson("https://api.deezer.com/search/playlist?q=$enc&limit=$limit", client = searchClient) ?: return emptyList()
         val arr = json.optJSONArray("data") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {

@@ -58,6 +58,7 @@ data class SpotifySessionState(
     val planLabel: String? = null,
     val accountLabel: String? = null,
     val playlists: List<SpotifyPlaylistSummary> = emptyList(),
+    val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
 

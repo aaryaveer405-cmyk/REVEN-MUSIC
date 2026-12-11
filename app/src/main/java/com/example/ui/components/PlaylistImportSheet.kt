@@ -333,12 +333,16 @@ fun SpotifyImportContent(
                 ) {
                     CircularProgressIndicator(color = SpotifyGreen)
                     Text(
-                        text = "Loading your Spotify playlists...",
+                        text = spotifySession.statusMessage ?: "Loading your playlists...",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White,
                     )
                     Text(
-                        text = "Verifying your Spotify session and fetching all playlists.",
+                        text = when (spotifySession.statusMessage) {
+                            "Waiting for authorization..." -> "Complete Spotify authorization in your browser to return to REVEN."
+                            "Connecting to Spotify..." -> "Establishing a secure Spotify session."
+                            else -> "Verifying your Spotify session and fetching all playlists."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF9E9EA8),
                     )
@@ -439,7 +443,7 @@ fun SpotifyImportContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "No playlists loaded from this Spotify account yet.",
+                            text = spotifySession.statusMessage ?: "No playlists loaded from this Spotify account yet.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFF9E9EA8),
                         )
@@ -584,18 +588,24 @@ fun SpotifyImportContent(
                         color = Color(0xFFB4B4BC),
                     )
 
-                    if (!spotifySession.errorMessage.isNullOrBlank()) {
+                    val feedbackText = spotifySession.errorMessage ?: spotifySession.statusMessage
+                    if (!feedbackText.isNullOrBlank()) {
+                        val isErrorBanner = !spotifySession.errorMessage.isNullOrBlank()
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF241B1D),
+                            color = if (isErrorBanner) Color(0xFF241B1D) else Color(0xFF1E2229),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(0.7.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                                .border(
+                                    0.7.dp,
+                                    if (isErrorBanner) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f),
+                                    RoundedCornerShape(12.dp),
+                                ),
                         ) {
                             Text(
-                                text = spotifySession.errorMessage,
+                                text = feedbackText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFFFB4B4),
+                                color = if (isErrorBanner) Color(0xFFFFB4B4) else Color(0xFFD6D6E0),
                                 modifier = Modifier.padding(12.dp),
                             )
                         }
@@ -977,9 +987,9 @@ private fun ImportProgressAndResultSection(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when {
-                                importState.isImporting -> "Importing ${importState.playlistName.ifBlank { importState.providerName }}"
+                                importState.isImporting -> "Importing playlist... ${importState.playlistName}"
                                 importState.isError -> "Import issue"
-                                else -> "Import complete"
+                                else -> "Import completed."
                             },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
@@ -1120,7 +1130,7 @@ private fun ImportProgressAndResultSection(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Not found (${importState.unmatchedTracks.size})",
+                            text = "Unavailable (${importState.unmatchedTracks.size})",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                         )
@@ -1133,6 +1143,11 @@ private fun ImportProgressAndResultSection(
                             Text("Copy list")
                         }
                     }
+                    Text(
+                        text = "These tracks could not be matched to a playable public stream and were skipped safely.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9E9EA8),
+                    )
                     val visibleUnmatched = importState.unmatchedTracks.take(150)
                     Column(
                         modifier = Modifier

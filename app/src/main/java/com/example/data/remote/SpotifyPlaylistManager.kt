@@ -16,7 +16,9 @@
 
 package com.example.data.remote
 
+import android.net.Uri
 import android.util.Base64
+import com.example.BuildConfig
 import com.example.data.local.SecureTokenStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -159,14 +161,34 @@ class SpotifyPlaylistManager(
         get() = storage.getString(KEY_APP_VERSION)
         set(value) = storage.putString(KEY_APP_VERSION, value)
 
+    private var refreshToken: String?
+        get() = storage.getString(KEY_REFRESH_TOKEN)
+        set(value) = storage.putString(KEY_REFRESH_TOKEN, value)
+
+    private var tokenExpiresAtMs: Long
+        get() = storage.getString(KEY_TOKEN_EXPIRES_AT)?.toLongOrNull() ?: 0L
+        set(value) = storage.putString(KEY_TOKEN_EXPIRES_AT, if (value > 0L) value.toString() else null)
+
+    private var oauthClientId: String?
+        get() = storage.getString(KEY_OAUTH_CLIENT_ID)
+        set(value) = storage.putString(KEY_OAUTH_CLIENT_ID, value)
+
+    private var pendingOAuthState: String?
+        get() = storage.getString(KEY_PENDING_STATE)
+        set(value) = storage.putString(KEY_PENDING_STATE, value)
+
+    private var pendingCodeVerifier: String?
+        get() = storage.getString(KEY_PENDING_VERIFIER)
+        set(value) = storage.putString(KEY_PENDING_VERIFIER, value)
+
     private var tokenVerified: Boolean
         get() = storage.getString(KEY_TOKEN_VERIFIED) == "1"
         set(value) = storage.putString(KEY_TOKEN_VERIFIED, if (value) "1" else null)
 
     private fun buildInitialSessionState(): SpotifySessionState {
-        val hasCreds = !accessToken.isNullOrBlank() || !spDc.isNullOrBlank()
+        val hasCreds = !accessToken.isNullOrBlank() || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank()
         val expiredMsg = storage.getString(KEY_EXPIRED)
-        val isSignedIn = hasCreds && (tokenVerified || !spDc.isNullOrBlank()) && expiredMsg == null
+        val isSignedIn = hasCreds && (tokenVerified || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank()) && expiredMsg == null
         return SpotifySessionState(
             isSignedIn = isSignedIn,
             isExpired = expiredMsg != null,
@@ -254,36 +276,159 @@ class SpotifyPlaylistManager(
     }
 
     fun hasConfirmedSession(): Boolean =
-        (tokenVerified && !accessToken.isNullOrBlank()) || !spDc.isNullOrBlank()
+        (tokenVerified && !accessToken.isNullOrBlank()) || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank()
 
     fun isSignedIn(): Boolean = _sessionState.value.isSignedIn
 
     fun clearError() {
-        _sessionState.update { it.copy(errorMessage = null) }
+        _sessionState.update { it.copy(errorMessage = null, statusMessage = null) }
+    }
+
+    fun setConnectingStatus(message: String = "Connecting to Spotify...") {
+        _sessionState.update { it.copy(isLoading = true, statusMessage = message, errorMessage = null) }
+    }
+
+    fun onSignInCancelled(reason: String = "Spotify sign-in was cancelled.") {
+        pendingOAuthState = null
+        pendingCodeVerifier = null
+        _sessionState.update { cur ->
+            if (cur.isSignedIn) {
+                cur.copy(isLoading = false, statusMessage = null)
+            } else {
+                cur.copy(isLoading = false, statusMessage = reason, errorMessage = null)
+            }
+        }
+    }
+
+    fun onAuthFailure(message: String) {
+        pendingOAuthState = null
+        pendingCodeVerifier = null
+        _sessionState.update { it.copy(isLoading = false, statusMessage = null, errorMessage = message) }
+    }
+
+    fun beginPkceAuth(clientId: String = BuildConfig.SPOTIFY_CLIENT_ID): Uri {
+        val verifier = SpotifyOAuthPkce.generateCodeVerifier()
+        val state = SpotifyOAuthPkce.generateState()
+        val challenge = SpotifyOAuthPkce.computeCodeChallenge(verifier)
+        pendingOAuthState = state
+        pendingCodeVerifier = verifier
+        oauthClientId = clientId.trim()
+        _sessionState.update {
+            it.copy(
+                isLoading = true,
+                statusMessage = "Waiting for authorization...",
+                errorMessage = null,
+            )
+        }
+        return SpotifyOAuthPkce.buildAuthorizeUri(
+            clientId = clientId,
+            state = state,
+            codeChallenge = challenge,
+        )
+    }
+
+    suspend fun completePkceCallback(
+        uri: Uri?,
+        clientId: String = oauthClientId ?: BuildConfig.SPOTIFY_CLIENT_ID,
+    ): SpotifySessionState = withContext(Dispatchers.IO) {
+        val expectedState = pendingOAuthState
+        val verifier = pendingCodeVerifier
+        pendingOAuthState = null
+        pendingCodeVerifier = null
+
+        when (val callback = SpotifyOAuthPkce.parseCallbackUri(uri, expectedState)) {
+            is SpotifyOAuthPkce.CallbackResult.Cancelled -> {
+                val cancelled = _sessionState.value.copy(
+                    isLoading = false,
+                    statusMessage = callback.reason,
+                    errorMessage = null,
+                )
+                _sessionState.value = cancelled
+                return@withContext cancelled
+            }
+            is SpotifyOAuthPkce.CallbackResult.Failed -> {
+                val failed = _sessionState.value.copy(
+                    isLoading = false,
+                    statusMessage = null,
+                    errorMessage = callback.message,
+                )
+                _sessionState.value = failed
+                return@withContext failed
+            }
+            is SpotifyOAuthPkce.CallbackResult.Code -> {
+                if (verifier.isNullOrBlank()) {
+                    val failed = _sessionState.value.copy(
+                        isLoading = false,
+                        statusMessage = null,
+                        errorMessage = "Authentication failed (session expired). Please try again.",
+                    )
+                    _sessionState.value = failed
+                    return@withContext failed
+                }
+                _sessionState.update {
+                    it.copy(
+                        isLoading = true,
+                        statusMessage = "Connecting to Spotify...",
+                        errorMessage = null,
+                    )
+                }
+                val tokenResult = SpotifyOAuthPkce.exchangeCodeForTokens(
+                    clientId = clientId,
+                    code = callback.code,
+                    codeVerifier = verifier,
+                    httpClient = httpClient,
+                )
+                tokenResult.onFailure { err ->
+                    val failed = _sessionState.value.copy(
+                        isLoading = false,
+                        statusMessage = null,
+                        errorMessage = err.message ?: "Authentication failed.",
+                    )
+                    _sessionState.value = failed
+                    return@withContext failed
+                }
+                val tokens = tokenResult.getOrThrow()
+                accessToken = tokens.accessToken
+                tokens.refreshToken?.let { refreshToken = it }
+                tokenExpiresAtMs = System.currentTimeMillis() + (tokens.expiresInSec.coerceAtLeast(60L) * 1000L)
+                oauthClientId = clientId.trim()
+                storage.putString(KEY_EXPIRED, null)
+                tokenVerified = true
+                return@withContext verifyAndLoadPlaylists()
+            }
+        }
     }
 
     suspend fun verifyAndLoadPlaylists(): SpotifySessionState = withContext(Dispatchers.IO) {
-        _sessionState.update { it.copy(isLoading = true, errorMessage = null) }
+        _sessionState.update {
+            it.copy(
+                isLoading = true,
+                statusMessage = "Loading your playlists...",
+                errorMessage = null,
+            )
+        }
         val verifiedState = verifyAccountInternal()
-        if (!verifiedState.isSignedIn) {
-            _sessionState.value = verifiedState
-            return@withContext verifiedState
+        if (!verifiedState.isSignedIn || verifiedState.errorMessage != null) {
+            val resolved = verifiedState.copy(isLoading = false, statusMessage = null)
+            _sessionState.value = resolved
+            return@withContext resolved
         }
         val lists = runCatching { fetchPlaylistsInternal(limit = 500) }.getOrElse { emptyList() }
         val updated = verifiedState.copy(
             isLoading = false,
             playlists = lists,
-            errorMessage = if (lists.isEmpty()) "Signed in, but no playlists could be loaded right now. Tap Refresh." else null,
+            statusMessage = if (lists.isEmpty()) "No playlists found." else null,
+            errorMessage = null,
         )
         _sessionState.value = updated
         updated
     }
 
     internal fun verifyAccountInternal(): SpotifySessionState {
-        if (accessToken.isNullOrBlank() && spDc.isNullOrBlank()) {
+        if (accessToken.isNullOrBlank() && spDc.isNullOrBlank() && refreshToken.isNullOrBlank()) {
             return SpotifySessionState(isSignedIn = false, isLoading = false)
         }
-        if (accessToken.isNullOrBlank()) refreshAccessTokenFromCookie()
+        ensureToken()
 
         val me = webApiGet("$API_BASE/me", retryRefresh = true)
         if (me != null && me.ok) {
@@ -347,7 +492,15 @@ class SpotifyPlaylistManager(
             return SpotifySessionState(isSignedIn = false, isLoading = false, isExpired = true, errorMessage = msg)
         }
 
-        if (tokenVerified && (!accessToken.isNullOrBlank() || !spDc.isNullOrBlank())) {
+        if (me?.code == 599 && !tokenVerified) {
+            return SpotifySessionState(
+                isSignedIn = false,
+                isLoading = false,
+                errorMessage = "Internet connection unavailable.",
+            )
+        }
+
+        if (tokenVerified && (!accessToken.isNullOrBlank() || !spDc.isNullOrBlank() || !refreshToken.isNullOrBlank())) {
             return SpotifySessionState(
                 isSignedIn = true,
                 isLoading = false,
@@ -357,10 +510,11 @@ class SpotifyPlaylistManager(
                 region = storage.getString(KEY_PROFILE_REGION),
                 planLabel = storage.getString(KEY_PROFILE_PLAN),
                 accountLabel = storage.getString(KEY_ACCOUNT_LABEL) ?: "Signed in",
+                errorMessage = if (me?.code == 599) "Internet connection unavailable." else null,
             )
         }
 
-        val msg = "Spotify didn't confirm sign-in. Please complete login."
+        val msg = "Authentication failed. Please sign in with Spotify again."
         storage.putString(KEY_EXPIRED, msg)
         return SpotifySessionState(isSignedIn = false, isLoading = false, isExpired = true, errorMessage = msg)
     }
@@ -380,20 +534,11 @@ class SpotifyPlaylistManager(
         }
 
         // 2. Fallback: Spotify Web API
-        val result = mutableListOf<SpotifyPlaylistSummary>()
         val likedTotal = webApiGetJson("$API_BASE/me/tracks?limit=1")?.num("total")?.toInt() ?: 0
-        result += SpotifyPlaylistSummary(
-            id = LIKED_COLLECTION_ID,
-            name = "Liked Songs",
-            ownerName = "Saved Tracks",
-            trackCount = likedTotal,
-            isLikedCollection = true,
-            shareUrl = "https://open.spotify.com/collection/tracks",
-        )
-
+        val playlistsOnly = mutableListOf<SpotifyPlaylistSummary>()
         var next: String? = "$API_BASE/me/playlists?limit=50"
         var pages = 0
-        while (next != null && pages++ < MAX_PAGES && result.size < maxItems + 1) {
+        while (next != null && pages++ < MAX_PAGES && playlistsOnly.size < maxItems) {
             val page = webApiGetJson(next) ?: break
             (page["items"] as? JsonArray).orEmpty().forEach { elem ->
                 val p = elem as? JsonObject ?: return@forEach
@@ -402,7 +547,7 @@ class SpotifyPlaylistManager(
                 val owner = p.obj("owner")
                 val ownerName = owner?.str("display_name") ?: owner?.str("id").orEmpty()
                 val count = (p.obj("tracks") ?: p.obj("items"))?.num("total")?.toInt() ?: 0
-                result += SpotifyPlaylistSummary(
+                playlistsOnly += SpotifyPlaylistSummary(
                     id = id,
                     name = name,
                     ownerName = ownerName,
@@ -414,6 +559,19 @@ class SpotifyPlaylistManager(
             }
             next = page.str("next")?.takeIf { it.startsWith(API_BASE) }
         }
+        if (likedTotal <= 0 && playlistsOnly.isEmpty()) {
+            return emptyList()
+        }
+        val result = ArrayList<SpotifyPlaylistSummary>(playlistsOnly.size + 1)
+        result += SpotifyPlaylistSummary(
+            id = LIKED_COLLECTION_ID,
+            name = "Liked Songs",
+            ownerName = "Saved Tracks",
+            trackCount = likedTotal,
+            isLikedCollection = true,
+            shareUrl = "https://open.spotify.com/collection/tracks",
+        )
+        result += playlistsOnly
         return result
     }
 
@@ -767,6 +925,9 @@ class SpotifyPlaylistManager(
             if (count <= 0 || (playlists.size == before && count < 50)) break
             offset += count
         }
+        if ((likedCount ?: 0) <= 0 && playlists.isEmpty()) {
+            return emptyList()
+        }
         val liked = SpotifyPlaylistSummary(
             id = LIKED_COLLECTION_ID,
             name = "Liked Songs",
@@ -881,8 +1042,31 @@ class SpotifyPlaylistManager(
     }
 
     private fun ensureToken(): String? {
-        accessToken?.takeIf { it.isNotBlank() }?.let { return it }
+        val current = accessToken?.takeIf { it.isNotBlank() }
+        val expiresAt = tokenExpiresAtMs
+        if (current != null && (expiresAt == 0L || System.currentTimeMillis() < expiresAt - 60_000L)) {
+            return current
+        }
+        if (refreshOAuthTokenIfPossible()) return accessToken
+        if (current != null) return current
         return if (refreshAccessTokenFromCookie()) accessToken else null
+    }
+
+    internal fun refreshOAuthTokenIfPossible(): Boolean {
+        val rToken = refreshToken?.takeIf { it.isNotBlank() } ?: return false
+        val cid = (oauthClientId ?: BuildConfig.SPOTIFY_CLIENT_ID).takeIf { SpotifyOAuthPkce.isClientIdConfigured(it) }
+            ?: return false
+        val refreshed = SpotifyOAuthPkce.refreshAccessToken(
+            clientId = cid,
+            refreshToken = rToken,
+            httpClient = httpClient,
+        ).getOrNull() ?: return false
+        accessToken = refreshed.accessToken
+        refreshed.refreshToken?.let { refreshToken = it }
+        tokenExpiresAtMs = System.currentTimeMillis() + (refreshed.expiresInSec.coerceAtLeast(60L) * 1000L)
+        storage.putString(KEY_EXPIRED, null)
+        tokenVerified = true
+        return true
     }
 
     internal fun refreshAccessTokenFromCookie(): Boolean {
@@ -1008,9 +1192,9 @@ class SpotifyPlaylistManager(
     }
 
     private fun webApiGet(url: String, retryRefresh: Boolean): SpotifyHttpResponse? {
-        val tok = accessToken?.takeIf { it.isNotBlank() } ?: return null
+        val tok = ensureToken() ?: return null
         val first = httpGetWithToken(url, tok)
-        if (first.code == 401 && retryRefresh && refreshAccessTokenFromCookie()) {
+        if (first.code == 401 && retryRefresh && (refreshOAuthTokenIfPossible() || refreshAccessTokenFromCookie())) {
             val fresh = accessToken?.takeIf { it.isNotBlank() } ?: return first
             return httpGetWithToken(url, fresh)
         }
@@ -1391,6 +1575,11 @@ class SpotifyPlaylistManager(
         private const val KEY_PROFILE_REGION = "sp_profile_region"
         private const val KEY_PROFILE_PLAN = "sp_profile_plan"
         private const val KEY_QUERIES = "sp_queries_json"
+        private const val KEY_REFRESH_TOKEN = "sp_refresh_token"
+        private const val KEY_TOKEN_EXPIRES_AT = "sp_token_expires_at"
+        private const val KEY_OAUTH_CLIENT_ID = "sp_oauth_client_id"
+        private const val KEY_PENDING_STATE = "sp_oauth_pending_state"
+        private const val KEY_PENDING_VERIFIER = "sp_oauth_pending_verifier"
 
         private val ALL_STORAGE_KEYS = listOf(
             KEY_ACCESS_TOKEN,
@@ -1409,6 +1598,11 @@ class SpotifyPlaylistManager(
             KEY_PROFILE_REGION,
             KEY_PROFILE_PLAN,
             KEY_QUERIES,
+            KEY_REFRESH_TOKEN,
+            KEY_TOKEN_EXPIRES_AT,
+            KEY_OAUTH_CLIENT_ID,
+            KEY_PENDING_STATE,
+            KEY_PENDING_VERIFIER,
         )
     }
 }

@@ -609,7 +609,7 @@ fun HubScreen(
                             RevenLogoMark(size = 24.dp)
                         }
                         Image(
-                            painter = painterResource(id = R.drawable.img_dev_placeholder_1796719732274),
+                            painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
                             contentDescription = RevenConfig.DEVELOPER_NAME,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -898,7 +898,7 @@ fun AboutAppModalSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.img_dev_placeholder_1796719732274),
+                        painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
                         contentDescription = RevenConfig.DEVELOPER_NAME,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1021,7 +1021,7 @@ fun MeetDevScreen(
                 .height(214.dp),
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_dev_placeholder_1796719732274),
+                painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -1081,7 +1081,7 @@ fun MeetDevScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_dev_placeholder_1796719732274),
+                            painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
                             contentDescription = RevenConfig.DEVELOPER_NAME,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1109,7 +1109,7 @@ fun MeetDevScreen(
 
             // Large circular avatar overlapping bottom of blurred banner
             Image(
-                painter = painterResource(id = R.drawable.img_dev_placeholder_1796719732274),
+                painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
                 contentDescription = "Developer portrait for ${RevenConfig.DEVELOPER_NAME}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -1139,7 +1139,7 @@ fun MeetDevScreen(
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "creator & lead engineer of REVEN — crafted in Kotlin, Compose & Media3. please star the repo",
+                text = "creator & lead dev of REVEN. please star the repo",
                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
                 color = Color(0xFFD0D0D6),
             )

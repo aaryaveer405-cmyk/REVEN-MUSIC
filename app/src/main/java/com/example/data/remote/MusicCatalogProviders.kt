@@ -7,11 +7,13 @@ import com.example.domain.model.Artist
 import com.example.domain.model.AudioQuality
 import com.example.domain.model.Playlist
 import com.example.domain.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -39,14 +41,22 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
     private var cachedHost: String? = null
     private val appNameParam = "REVEN_MUSIC_PLAYER"
 
-    private suspend fun resolveHost(): String = withContext(Dispatchers.IO) {
+    private val searchClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(3000, TimeUnit.MILLISECONDS)
+            .readTimeout(3000, TimeUnit.MILLISECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private suspend fun resolveHost(client: OkHttpClient = okHttpClient): String = withContext(Dispatchers.IO) {
         cachedHost?.let { return@withContext it }
         val request = Request.Builder()
             .url("https://api.audius.co")
             .header("Accept", "application/json")
             .build()
         runCatching {
-            okHttpClient.newCall(request).execute().use { resp ->
+            client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
                 val body = resp.body?.string().orEmpty()
                 val json = JSONObject(body)
@@ -56,8 +66,8 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
         }.getOrNull()?.also { cachedHost = it } ?: "https://discoveryprovider.audius.co"
     }
 
-    private suspend fun getJson(path: String): JSONObject? = withContext(Dispatchers.IO) {
-        val host = resolveHost()
+    private suspend fun getJson(path: String, client: OkHttpClient = okHttpClient): JSONObject? = withContext(Dispatchers.IO) {
+        val host = resolveHost(client)
         val sep = if (path.contains("?")) "&" else "?"
         val url = "$host$path${sep}app_name=$appNameParam"
         val request = Request.Builder()
@@ -65,7 +75,7 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
             .header("Accept", "application/json")
             .build()
         val firstAttempt = runCatching {
-            okHttpClient.newCall(request).execute().use { resp ->
+            client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) null else JSONObject(resp.body?.string().orEmpty())
             }
         }.getOrNull()
@@ -73,14 +83,14 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
 
         // Refresh host once if node was unreachable
         cachedHost = null
-        val fallbackHost = resolveHost()
+        val fallbackHost = resolveHost(client)
         if (fallbackHost == host) return@withContext null
         val retryReq = Request.Builder()
             .url("$fallbackHost$path${sep}app_name=$appNameParam")
             .header("Accept", "application/json")
             .build()
         runCatching {
-            okHttpClient.newCall(retryReq).execute().use { resp ->
+            client.newCall(retryReq).execute().use { resp ->
                 if (!resp.isSuccessful) null else JSONObject(resp.body?.string().orEmpty())
             }
         }.getOrNull()
@@ -112,14 +122,14 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
 
     override suspend fun searchTracks(query: String, limit: Int): List<Track> {
         if (query.isBlank()) return emptyList()
-        val host = resolveHost()
-        val json = getJson("/v1/tracks/search?query=${encode(query)}&limit=$limit") ?: return emptyList()
+        val host = resolveHost(searchClient)
+        val json = getJson("/v1/tracks/search?query=${encode(query)}&limit=$limit", client = searchClient) ?: return emptyList()
         return parseTrackArray(json.optJSONArray("data"), host)
     }
 
     override suspend fun searchArtists(query: String, limit: Int): List<Artist> {
         if (query.isBlank()) return emptyList()
-        val json = getJson("/v1/users/search?query=${encode(query)}&limit=$limit") ?: return emptyList()
+        val json = getJson("/v1/users/search?query=${encode(query)}&limit=$limit", client = searchClient) ?: return emptyList()
         val arr = json.optJSONArray("data") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
@@ -159,7 +169,7 @@ class AudiusProvider(private val okHttpClient: OkHttpClient) : MusicCatalogProvi
 
     override suspend fun searchPlaylists(query: String, limit: Int): List<Playlist> {
         if (query.isBlank()) return emptyList()
-        val json = getJson("/v1/playlists/search?query=${encode(query)}&limit=$limit") ?: return emptyList()
+        val json = getJson("/v1/playlists/search?query=${encode(query)}&limit=$limit", client = searchClient) ?: return emptyList()
         val arr = json.optJSONArray("data") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
@@ -247,8 +257,9 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
 
     private val fastArchiveClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(3000, TimeUnit.MILLISECONDS)
+            .readTimeout(3000, TimeUnit.MILLISECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -264,7 +275,7 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
     override suspend fun searchTracks(query: String, limit: Int): List<Track> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode("mediatype:audio AND ($query)", "UTF-8")
-        val url = "https://archive.org/advancedsearch.php?q=$encoded&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${limit.coerceAtMost(10)}&output=json"
+        val url = "https://archive.org/advancedsearch.php?q=$encoded&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=${limit.coerceAtMost(8)}&output=json"
         val req = Request.Builder().url(url).build()
         val identifiers = runCatching {
             fastArchiveClient.newCall(req).execute().use { resp ->
@@ -284,7 +295,7 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
         }.getOrDefault(emptyList())
 
         coroutineScope {
-            identifiers.take(6).map { (identifier, fallbackTitle, creator) ->
+            identifiers.take(4).map { (identifier, fallbackTitle, creator) ->
                 async { resolveArchiveTrack(identifier, fallbackTitle, creator) }
             }.awaitAll().filterNotNull()
         }
@@ -343,13 +354,21 @@ class InternetArchiveProvider(private val okHttpClient: OkHttpClient) : MusicCat
 class ItunesMetadataProvider(private val okHttpClient: OkHttpClient) {
     val providerName = "iTunes Preview"
 
+    private val searchClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(3200, TimeUnit.MILLISECONDS)
+            .readTimeout(3200, TimeUnit.MILLISECONDS)
+            .callTimeout(5000, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     suspend fun searchTracks(query: String, limit: Int = 12): List<Track> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = "https://itunes.apple.com/search?term=$encoded&media=music&entity=song&limit=$limit"
         val req = Request.Builder().url(url).build()
         runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            searchClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val json = JSONObject(resp.body?.string().orEmpty())
                 val results = json.optJSONArray("results") ?: return@use emptyList()
@@ -390,7 +409,7 @@ class ItunesMetadataProvider(private val okHttpClient: OkHttpClient) {
         val url = "https://itunes.apple.com/search?term=$encoded&media=music&entity=album&limit=$limit"
         val req = Request.Builder().url(url).build()
         runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            searchClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val json = JSONObject(resp.body?.string().orEmpty())
                 val results = json.optJSONArray("results") ?: return@use emptyList()
@@ -493,46 +512,93 @@ class CatalogEngine(
     private val itunesProvider: ItunesMetadataProvider,
     private val trackDao: TrackDao,
 ) {
+    private data class CachedSearchEntry(
+        val bundle: SearchBundle,
+        val cachedAtMs: Long,
+    )
+
     private val resolvedTrackCache = androidx.collection.LruCache<String, Track>(200)
+    private val searchCache = androidx.collection.LruCache<String, CachedSearchEntry>(40)
+    private val suggestionCache = androidx.collection.LruCache<String, List<String>>(80)
+
+    private fun normalizeQueryKey(query: String): String =
+        query.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    fun getCachedSearch(query: String): SearchBundle? {
+        val key = normalizeQueryKey(query)
+        if (key.isBlank()) return null
+        val entry = searchCache.get(key) ?: return null
+        return if (System.currentTimeMillis() - entry.cachedAtMs <= SEARCH_CACHE_TTL_MS) {
+            entry.bundle
+        } else {
+            searchCache.remove(key)
+            null
+        }
+    }
+
+    fun clearSearchCache() {
+        searchCache.evictAll()
+        suggestionCache.evictAll()
+    }
+
+    private suspend inline fun <T> safeTimed(
+        timeoutMs: Long,
+        fallback: T,
+        crossinline block: suspend () -> T,
+    ): T = withTimeoutOrNull(timeoutMs) {
+        try {
+            block()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            fallback
+        }
+    } ?: fallback
 
     suspend fun loadHomeFeed(
         topGenres: List<String>,
         topArtists: List<String>,
         likedGenres: List<String> = emptyList(),
     ): HomeFeedData = coroutineScope {
-        val trendingSaavnDef = async { jioSaavnProvider.getTrendingTracks(18) }
-        val trendingYtDef = async { pipedYouTubeProvider.getTrendingTracks(14) }
-        val trendingAudiusDef = async { audiusProvider.getTrendingTracks(12) }
-        val trendingDeezerDef = async { deezerProvider.getTrendingTracks(12) }
-        val discoveryDef = async { audiusProvider.getUndergroundOrDiscoveryTracks(12) }
-        val archiveDef = async { archiveProvider.getTrendingTracks(6) }
+        val trendingSaavnDef = async { safeTimed(4500L, emptyList()) { jioSaavnProvider.getTrendingTracks(18) } }
+        val trendingYtDef = async { safeTimed(4500L, emptyList()) { pipedYouTubeProvider.getTrendingTracks(14) } }
+        val trendingAudiusDef = async { safeTimed(4500L, emptyList()) { audiusProvider.getTrendingTracks(12) } }
+        val trendingDeezerDef = async { safeTimed(4500L, emptyList()) { deezerProvider.getTrendingTracks(12) } }
+        val discoveryDef = async { safeTimed(4500L, emptyList()) { audiusProvider.getUndergroundOrDiscoveryTracks(12) } }
+        val archiveDef = async { safeTimed(4000L, emptyList()) { archiveProvider.getTrendingTracks(6) } }
 
         val effectiveGenres = (topGenres + likedGenres).distinct().take(3)
             .ifEmpty { listOf("Electronic", "Lo-Fi", "Ambient") }
         val moodDeferreds = effectiveGenres.associateWith { genre ->
             async {
-                (jioSaavnProvider.getTracksByMoodOrGenre(genre, 8) +
-                    audiusProvider.getTracksByMoodOrGenre(genre, 8)).distinctBy { it.id }
+                safeTimed(4500L, emptyList()) {
+                    (jioSaavnProvider.getTracksByMoodOrGenre(genre, 8) +
+                        audiusProvider.getTracksByMoodOrGenre(genre, 8)).distinctBy { it.id }
+                }
             }
         }
 
         val primaryArtist = topArtists.firstOrNull()?.takeIf { it.isNotBlank() }
         val artistsDef = async {
-            if (primaryArtist != null) {
-                (jioSaavnProvider.searchArtists(primaryArtist, 6) +
-                    deezerProvider.searchArtists(primaryArtist, 6) +
-                    audiusProvider.searchArtists(primaryArtist, 4)).distinctBy { it.name.lowercase() }
-            } else {
-                deezerProvider.getTrendingArtists(10)
+            safeTimed(4500L, emptyList()) {
+                if (primaryArtist != null) {
+                    (jioSaavnProvider.searchArtists(primaryArtist, 6) +
+                        deezerProvider.searchArtists(primaryArtist, 6) +
+                        audiusProvider.searchArtists(primaryArtist, 4)).distinctBy { it.name.lowercase() }
+                } else {
+                    deezerProvider.getTrendingArtists(10)
+                }
             }
         }
         val albumsDef = async {
-            if (primaryArtist != null) {
-                (jioSaavnProvider.searchAlbums(primaryArtist, 6) +
-                    deezerProvider.searchAlbums(primaryArtist, 6))
-                    .ifEmpty { itunesProvider.searchAlbums(primaryArtist, 6) }
-            } else {
-                deezerProvider.getTrendingAlbums(10)
+            safeTimed(4500L, emptyList()) {
+                if (primaryArtist != null) {
+                    (jioSaavnProvider.searchAlbums(primaryArtist, 6) +
+                        deezerProvider.searchAlbums(primaryArtist, 6))
+                        .ifEmpty { itunesProvider.searchAlbums(primaryArtist, 6) }
+                } else {
+                    deezerProvider.getTrendingAlbums(10)
+                }
             }
         }
 
@@ -541,20 +607,22 @@ class CatalogEngine(
             if (primaryArtist == null) {
                 emptyList()
             } else {
-                val saavnArtist = jioSaavnProvider.searchTracks(primaryArtist, 8)
-                val ytArtist = pipedYouTubeProvider.searchTracks(primaryArtist, 8)
-                val matchedArtist = deezerProvider.searchArtists(primaryArtist, 1).firstOrNull()
-                val related = if (matchedArtist != null) {
-                    val relArtists = deezerProvider.getRelatedArtists(matchedArtist.id, 4)
-                    val relatedTracks = relArtists.take(3).flatMap { ra ->
-                        deezerProvider.getArtistTracks(ra.id, 4)
+                safeTimed(4500L, emptyList()) {
+                    val saavnArtist = jioSaavnProvider.searchTracks(primaryArtist, 8)
+                    val ytArtist = pipedYouTubeProvider.searchTracks(primaryArtist, 8)
+                    val matchedArtist = deezerProvider.searchArtists(primaryArtist, 1).firstOrNull()
+                    val related = if (matchedArtist != null) {
+                        val relArtists = deezerProvider.getRelatedArtists(matchedArtist.id, 4)
+                        val relatedTracks = relArtists.take(3).flatMap { ra ->
+                            deezerProvider.getArtistTracks(ra.id, 4)
+                        }
+                        val audiusSimilar = audiusProvider.searchTracks(primaryArtist, 6)
+                        (saavnArtist + ytArtist + audiusSimilar + relatedTracks).distinctBy { it.id }
+                    } else {
+                        (saavnArtist + ytArtist + audiusProvider.searchTracks(primaryArtist, 8)).distinctBy { it.id }
                     }
-                    val audiusSimilar = audiusProvider.searchTracks(primaryArtist, 6)
-                    (saavnArtist + ytArtist + audiusSimilar + relatedTracks).distinctBy { it.id }
-                } else {
-                    (saavnArtist + ytArtist + audiusProvider.searchTracks(primaryArtist, 8)).distinctBy { it.id }
+                    related.filterNot { it.artist.equals(primaryArtist, ignoreCase = true) }.take(12)
                 }
-                related.filterNot { it.artist.equals(primaryArtist, ignoreCase = true) }.take(12)
             }
         }
 
@@ -594,46 +662,95 @@ class CatalogEngine(
         )
     }
 
-    suspend fun searchAll(query: String): SearchBundle = coroutineScope {
-        val saavnTracksDef = async { jioSaavnProvider.searchTracks(query, 18) }
-        val ytTracksDef = async { pipedYouTubeProvider.searchTracks(query, 16) }
-        val audiusTracksDef = async { audiusProvider.searchTracks(query, 12) }
-        val deezerTracksDef = async { deezerProvider.searchTracks(query, 10) }
-        val itunesTracksDef = async { itunesProvider.searchTracks(query, 5) }
-        val archiveTracksDef = async { archiveProvider.searchTracks(query, 5) }
-        val saavnArtistsDef = async { jioSaavnProvider.searchArtists(query, 6) }
-        val ytArtistsDef = async { pipedYouTubeProvider.searchArtists(query, 6) }
-        val deezerArtistsDef = async { deezerProvider.searchArtists(query, 6) }
-        val audiusArtistsDef = async { audiusProvider.searchArtists(query, 6) }
-        val saavnAlbumsDef = async { jioSaavnProvider.searchAlbums(query, 8) }
-        val deezerAlbumsDef = async { deezerProvider.searchAlbums(query, 8) }
-        val ytAlbumsDef = async { pipedYouTubeProvider.searchAlbums(query, 6) }
-        val itunesAlbumsDef = async { itunesProvider.searchAlbums(query, 5) }
-        val saavnPlDef = async { jioSaavnProvider.searchPlaylists(query, 6) }
-        val ytPlDef = async { pipedYouTubeProvider.searchPlaylists(query, 6) }
-        val deezerPlDef = async { deezerProvider.searchPlaylists(query, 6) }
-        val audiusPlDef = async { audiusProvider.searchPlaylists(query, 6) }
+    suspend fun searchAll(query: String): SearchBundle =
+        searchAllProgressive(query = query, forceRefresh = false) {}
+
+    suspend fun searchAllProgressive(
+        query: String,
+        forceRefresh: Boolean = false,
+        onPartial: suspend (SearchBundle) -> Unit,
+    ): SearchBundle = coroutineScope {
+        val cleanQuery = query.trim()
+        val cacheKey = normalizeQueryKey(cleanQuery)
+        if (cacheKey.isBlank()) {
+            return@coroutineScope SearchBundle(emptyList(), emptyList(), emptyList(), emptyList())
+        }
+        if (!forceRefresh) {
+            getCachedSearch(cacheKey)?.let { cached ->
+                return@coroutineScope cached
+            }
+        }
+
+        // Fast primary providers (returned via progressive callback without waiting on slower discovery nodes)
+        val saavnTracksDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { jioSaavnProvider.searchTracks(cleanQuery, 18) } }
+        val ytTracksDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { pipedYouTubeProvider.searchTracks(cleanQuery, 16) } }
+        val deezerTracksDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { deezerProvider.searchTracks(cleanQuery, 10) } }
+        val itunesTracksDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { itunesProvider.searchTracks(cleanQuery, 5) } }
+        val saavnArtistsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { jioSaavnProvider.searchArtists(cleanQuery, 6) } }
+        val deezerArtistsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { deezerProvider.searchArtists(cleanQuery, 6) } }
+        val ytArtistsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { pipedYouTubeProvider.searchArtists(cleanQuery, 6) } }
+        val saavnAlbumsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { jioSaavnProvider.searchAlbums(cleanQuery, 8) } }
+        val deezerAlbumsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { deezerProvider.searchAlbums(cleanQuery, 8) } }
+        val ytAlbumsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { pipedYouTubeProvider.searchAlbums(cleanQuery, 6) } }
+        val itunesAlbumsDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { itunesProvider.searchAlbums(cleanQuery, 5) } }
+        val saavnPlDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { jioSaavnProvider.searchPlaylists(cleanQuery, 6) } }
+        val ytPlDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { pipedYouTubeProvider.searchPlaylists(cleanQuery, 6) } }
+        val deezerPlDef = async { safeTimed(FAST_SEARCH_TIMEOUT_MS, emptyList()) { deezerProvider.searchPlaylists(cleanQuery, 6) } }
+
+        // Secondary discovery & archive wave (strictly capped so slow mirrors never block primary results)
+        val audiusTracksDef = async { safeTimed(SLOW_SEARCH_TIMEOUT_MS, emptyList()) { audiusProvider.searchTracks(cleanQuery, 12) } }
+        val archiveTracksDef = async { safeTimed(SLOW_SEARCH_TIMEOUT_MS, emptyList()) { archiveProvider.searchTracks(cleanQuery, 4) } }
+        val audiusArtistsDef = async { safeTimed(SLOW_SEARCH_TIMEOUT_MS, emptyList()) { audiusProvider.searchArtists(cleanQuery, 6) } }
+        val audiusPlDef = async { safeTimed(SLOW_SEARCH_TIMEOUT_MS, emptyList()) { audiusProvider.searchPlaylists(cleanQuery, 6) } }
 
         val saavnTracks = saavnTracksDef.await()
         val ytTracks = ytTracksDef.await()
-        val audiusTracks = audiusTracksDef.await()
         val deezerTracks = deezerTracksDef.await()
-        val archiveTracks = archiveTracksDef.await()
         val itunesTracks = itunesTracksDef.await()
+        val saavnArtists = saavnArtistsDef.await()
+        val deezerArtists = deezerArtistsDef.await()
+        val ytArtists = ytArtistsDef.await()
+        val saavnAlbums = saavnAlbumsDef.await()
+        val deezerAlbums = deezerAlbumsDef.await()
+        val ytAlbums = ytAlbumsDef.await()
+        val itunesAlbums = itunesAlbumsDef.await()
+        val saavnPls = saavnPlDef.await()
+        val ytPls = ytPlDef.await()
+        val deezerPls = deezerPlDef.await()
+
+        val fastBundle = SearchBundle(
+            tracks = (interleave(saavnTracks, interleave(ytTracks, deezerTracks)) + itunesTracks).distinctBy { it.id },
+            artists = (saavnArtists + deezerArtists + ytArtists).distinctBy { it.name.lowercase() },
+            albums = (saavnAlbums + deezerAlbums + ytAlbums + itunesAlbums).distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" },
+            playlists = (saavnPls + ytPls + deezerPls).distinctBy { it.id },
+        )
+        if (!fastBundle.isEmpty()) {
+            onPartial(fastBundle)
+        }
+
+        val audiusTracks = audiusTracksDef.await()
+        val archiveTracks = archiveTracksDef.await()
+        val audiusArtists = audiusArtistsDef.await()
+        val audiusPls = audiusPlDef.await()
+
         val primaryBlend = interleave(saavnTracks, interleave(ytTracks, interleave(audiusTracks, deezerTracks)))
         val combinedTracks = (primaryBlend + archiveTracks + itunesTracks).distinctBy { it.id }
         if (combinedTracks.isNotEmpty()) {
             cacheTracks(combinedTracks)
         }
-        SearchBundle(
+        val finalBundle = SearchBundle(
             tracks = combinedTracks,
-            artists = (saavnArtistsDef.await() + deezerArtistsDef.await() + ytArtistsDef.await() + audiusArtistsDef.await())
+            artists = (saavnArtists + deezerArtists + ytArtists + audiusArtists)
                 .distinctBy { it.name.lowercase() },
-            albums = (saavnAlbumsDef.await() + deezerAlbumsDef.await() + ytAlbumsDef.await() + itunesAlbumsDef.await())
+            albums = (saavnAlbums + deezerAlbums + ytAlbums + itunesAlbums)
                 .distinctBy { "${it.title.lowercase()}_${it.artist.lowercase()}" },
-            playlists = (saavnPlDef.await() + ytPlDef.await() + deezerPlDef.await() + audiusPlDef.await())
+            playlists = (saavnPls + ytPls + deezerPls + audiusPls)
                 .distinctBy { it.id },
         )
+        if (!finalBundle.isEmpty()) {
+            searchCache.put(cacheKey, CachedSearchEntry(finalBundle, System.currentTimeMillis()))
+        }
+        finalBundle
     }
 
     suspend fun findAlternativeSources(track: Track): List<Track> = coroutineScope {
@@ -800,14 +917,26 @@ class CatalogEngine(
     }
 
     suspend fun getSuggestions(query: String, localHints: List<String> = emptyList()): List<String> = coroutineScope {
-        if (query.trim().length < 2) return@coroutineScope emptyList()
-        val ytSug = async { pipedYouTubeProvider.getYouTubeSuggestions(query) }
-        val deezerSug = async { deezerProvider.getSuggestions(query) }
-        val saavnSug = async {
-            jioSaavnProvider.searchTracks(query, 4).flatMap { listOf(it.title, it.artist) }
+        val key = normalizeQueryKey(query)
+        if (key.length < 2) return@coroutineScope emptyList()
+        val remoteCached = suggestionCache.get(key)
+        val remoteCandidates = if (remoteCached != null) {
+            remoteCached
+        } else {
+            val ytSug = async { safeTimed(SUGGESTION_TIMEOUT_MS, emptyList()) { pipedYouTubeProvider.getYouTubeSuggestions(query) } }
+            val deezerSug = async { safeTimed(SUGGESTION_TIMEOUT_MS, emptyList()) { deezerProvider.getSuggestions(query) } }
+            val saavnSug = async {
+                safeTimed(SUGGESTION_TIMEOUT_MS, emptyList()) {
+                    jioSaavnProvider.searchTracks(query, 4).flatMap { listOf(it.title, it.artist) }
+                }
+            }
+            val fetched = (ytSug.await() + saavnSug.await() + deezerSug.await()).distinct()
+            if (fetched.isNotEmpty()) {
+                suggestionCache.put(key, fetched)
+            }
+            fetched
         }
-        val combinedCandidates = localHints + ytSug.await() + saavnSug.await() + deezerSug.await()
-        rankAndFilterSuggestions(query = query, candidates = combinedCandidates, limit = 8)
+        rankAndFilterSuggestions(query = query, candidates = localHints + remoteCandidates, limit = 8)
     }
 
     suspend fun getRecommendationsForTrack(track: Track, limit: Int = 10): List<Track> = coroutineScope {
@@ -906,9 +1035,16 @@ class CatalogEngine(
         val artists: List<Artist>,
         val albums: List<Album>,
         val playlists: List<Playlist>,
-    )
+    ) {
+        fun isEmpty(): Boolean =
+            tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
+    }
 
     companion object {
+        private const val FAST_SEARCH_TIMEOUT_MS = 3500L
+        private const val SLOW_SEARCH_TIMEOUT_MS = 2600L
+        private const val SUGGESTION_TIMEOUT_MS = 1800L
+        private const val SEARCH_CACHE_TTL_MS = 300_000L
         /**
          * Strictly filters out unrelated/garbage suggestions and ranks matches by query relevance:
          * 1. Exact match

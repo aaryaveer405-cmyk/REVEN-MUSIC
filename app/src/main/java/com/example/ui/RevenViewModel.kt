@@ -1,7 +1,10 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +12,7 @@ import com.example.RevenApplication
 import com.example.data.local.ListeningEventEntity
 import com.example.data.remote.HomeFeedData
 import com.example.data.remote.PlaylistImportResult
+import com.example.data.remote.SpotifyOAuthPkce
 import com.example.data.remote.SpotifySessionState
 import com.example.data.remote.SpotifyUnmatchedTrack
 import com.example.domain.model.Album
@@ -41,6 +45,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 data class DetailUiState(
     val title: String = "",
@@ -163,8 +168,17 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val _isHomeLoading = MutableStateFlow(true)
     val isHomeLoading: StateFlow<Boolean> = _isHomeLoading.asStateFlow()
 
-    private val _searchState = MutableStateFlow(SearchUiState())
-    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+    private val _searchInternalState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = combine(
+        _searchInternalState,
+        repository.recentSearches,
+    ) { state, recents ->
+        state.copy(recentSearches = recents)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        SearchUiState(),
+    )
 
     private val _lyricsState = MutableStateFlow<LyricsResult?>(null)
     val lyricsState: StateFlow<LyricsResult?> = _lyricsState.asStateFlow()
@@ -203,7 +217,11 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private val _importState = MutableStateFlow(ImportUiState())
     val importState: StateFlow<ImportUiState> = _importState.asStateFlow()
 
+    private val latestSearchSeq = AtomicLong(0L)
+    @Volatile
+    private var activeSearchQuery: String? = null
     private var suggestionJob: Job? = null
+    private var debounceSearchJob: Job? = null
     private var searchJob: Job? = null
     private var localScanJob: Job? = null
     private var importJob: Job? = null
@@ -211,14 +229,6 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     private var lastLoadedLyricsTrackId: String? = null
 
     init {
-        viewModelScope.launch {
-            combine(_searchState, repository.recentSearches) { s, recents ->
-                s.copy(recentSearches = recents)
-            }.collect { updated ->
-                _searchState.value = updated
-            }
-        }
-
         // Load home feed using real stats
         loadHomeFeed(force = false)
 
@@ -308,17 +318,47 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferences.completeOnboarding() }
     }
 
-    // Search (local library + remote catalogs)
+    private fun isInternetAvailable(): Boolean {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    // Search (local library + remote catalogs with debounce, sequence guard, and LRU cache)
     private fun currentLocalLibraryTracks(): List<Track> {
         return (likedTracks.value + downloadedTracks.value + playlists.value.flatMap { it.tracks })
             .distinctBy { it.id }
     }
 
     fun onSearchQueryChange(newQuery: String) {
-        _searchState.update { it.copy(query = newQuery, errorMessage = null) }
+        _searchInternalState.update { it.copy(query = newQuery, errorMessage = null) }
         suggestionJob?.cancel()
-        if (newQuery.trim().length < 2) {
-            _searchState.update { it.copy(suggestions = emptyList()) }
+        debounceSearchJob?.cancel()
+        val trimmed = newQuery.trim()
+        if (trimmed.isEmpty()) {
+            latestSearchSeq.incrementAndGet()
+            searchJob?.cancel()
+            activeSearchQuery = null
+            _searchInternalState.update {
+                it.copy(
+                    isSearching = false,
+                    suggestions = emptyList(),
+                    songs = emptyList(),
+                    artists = emptyList(),
+                    albums = emptyList(),
+                    playlists = emptyList(),
+                    errorMessage = null,
+                )
+            }
+            return
+        }
+        if (trimmed.length < 2) {
+            latestSearchSeq.incrementAndGet()
+            searchJob?.cancel()
+            activeSearchQuery = null
+            _searchInternalState.update { it.copy(isSearching = false, suggestions = emptyList()) }
             return
         }
         val localHints = buildList {
@@ -329,15 +369,36 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         suggestionJob = viewModelScope.launch {
-            delay(200L)
+            delay(180L)
             val sug = runCatching { catalogEngine.getSuggestions(newQuery, localHints) }.getOrDefault(emptyList())
-            _searchState.update { it.copy(suggestions = sug) }
+            if (_searchInternalState.value.query == newQuery) {
+                _searchInternalState.update { it.copy(suggestions = sug) }
+            }
+        }
+        debounceSearchJob = viewModelScope.launch {
+            delay(380L)
+            if (_searchInternalState.value.query.trim() == trimmed) {
+                executeSearch(queryOverride = trimmed, saveHistory = false)
+            }
         }
     }
 
     fun submitSearch(queryOverride: String? = null) {
-        val q = (queryOverride ?: _searchState.value.query).trim()
+        debounceSearchJob?.cancel()
+        executeSearch(queryOverride = queryOverride, saveHistory = true)
+    }
+
+    private fun executeSearch(queryOverride: String?, saveHistory: Boolean) {
+        val q = (queryOverride ?: _searchInternalState.value.query).trim()
         if (q.isBlank()) return
+        val normKey = q.lowercase().replace(Regex("\\s+"), " ")
+        if (normKey == activeSearchQuery && searchJob?.isActive == true) {
+            if (_searchInternalState.value.query != q) {
+                _searchInternalState.update { it.copy(query = q) }
+            }
+            return
+        }
+
         val qLower = q.lowercase()
         val localSongs = currentLocalLibraryTracks().filter {
             it.title.lowercase().contains(qLower) ||
@@ -348,41 +409,123 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
             it.name.lowercase().contains(qLower) ||
                 it.description.lowercase().contains(qLower)
         }
-        _searchState.update {
+
+        // Fast LRU cache hit returns immediately without spinner
+        val cached = catalogEngine.getCachedSearch(q)
+        if (cached != null) {
+            searchJob?.cancel()
+            activeSearchQuery = null
+            latestSearchSeq.incrementAndGet()
+            val mergedSongs = (localSongs + cached.tracks).distinctBy { it.id }
+            val mergedPlaylists = (localPlaylists + cached.playlists).distinctBy { it.id }
+            _searchInternalState.update {
+                it.copy(
+                    query = q,
+                    isSearching = false,
+                    suggestions = emptyList(),
+                    songs = mergedSongs,
+                    artists = cached.artists,
+                    albums = cached.albums,
+                    playlists = mergedPlaylists,
+                    errorMessage = if (mergedSongs.isEmpty() && cached.artists.isEmpty() && cached.albums.isEmpty() && mergedPlaylists.isEmpty()) {
+                        "No results found for \"$q\"."
+                    } else null,
+                )
+            }
+            if (saveHistory) {
+                viewModelScope.launch { repository.saveSearchQuery(q) }
+            }
+            return
+        }
+
+        if (!isInternetAvailable()) {
+            searchJob?.cancel()
+            activeSearchQuery = null
+            latestSearchSeq.incrementAndGet()
+            val hasLocal = localSongs.isNotEmpty() || localPlaylists.isNotEmpty()
+            _searchInternalState.update {
+                it.copy(
+                    query = q,
+                    isSearching = false,
+                    suggestions = emptyList(),
+                    songs = localSongs,
+                    artists = emptyList(),
+                    albums = emptyList(),
+                    playlists = localPlaylists,
+                    errorMessage = if (hasLocal) null else "Internet connection unavailable.",
+                )
+            }
+            return
+        }
+
+        val seq = latestSearchSeq.incrementAndGet()
+        activeSearchQuery = normKey
+        _searchInternalState.update {
             it.copy(
                 query = q,
                 isSearching = true,
                 suggestions = emptyList(),
                 songs = localSongs,
+                artists = emptyList(),
+                albums = emptyList(),
                 playlists = localPlaylists,
                 errorMessage = null,
             )
         }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            repository.saveSearchQuery(q)
-            val bundle = runCatching { catalogEngine.searchAll(q) }.getOrNull()
-            if (bundle == null) {
-                val hasLocal = localSongs.isNotEmpty() || localPlaylists.isNotEmpty()
-                _searchState.update {
-                    it.copy(
-                        isSearching = false,
-                        errorMessage = if (hasLocal) null else "Unable to search right now. Check your connection.",
-                    )
+            try {
+                if (saveHistory) {
+                    repository.saveSearchQuery(q)
                 }
-            } else {
+                val bundle = catalogEngine.searchAllProgressive(q) { partial ->
+                    if (latestSearchSeq.get() != seq) return@searchAllProgressive
+                    val partialSongs = (localSongs + partial.tracks).distinctBy { it.id }
+                    val partialPlaylists = (localPlaylists + partial.playlists).distinctBy { it.id }
+                    _searchInternalState.update {
+                        it.copy(
+                            isSearching = true,
+                            songs = partialSongs,
+                            artists = partial.artists,
+                            albums = partial.albums,
+                            playlists = partialPlaylists,
+                            errorMessage = null,
+                        )
+                    }
+                }
+                if (latestSearchSeq.get() != seq) return@launch
+                activeSearchQuery = null
                 val mergedSongs = (localSongs + bundle.tracks).distinctBy { it.id }
                 val mergedPlaylists = (localPlaylists + bundle.playlists).distinctBy { it.id }
-                _searchState.update {
+                val anyFound = mergedSongs.isNotEmpty() || bundle.artists.isNotEmpty() || bundle.albums.isNotEmpty() || mergedPlaylists.isNotEmpty()
+                _searchInternalState.update {
                     it.copy(
                         isSearching = false,
                         songs = mergedSongs,
                         artists = bundle.artists,
                         albums = bundle.albums,
                         playlists = mergedPlaylists,
-                        errorMessage = if (mergedSongs.isEmpty() && bundle.artists.isEmpty() && bundle.albums.isEmpty() && mergedPlaylists.isEmpty()) {
-                            "No results found for \"$q\"."
-                        } else null,
+                        errorMessage = when {
+                            anyFound -> null
+                            !isInternetAvailable() -> "Internet connection unavailable."
+                            else -> "No results found for \"$q\"."
+                        },
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (latestSearchSeq.get() != seq) return@launch
+                activeSearchQuery = null
+                val hasLocal = localSongs.isNotEmpty() || localPlaylists.isNotEmpty()
+                _searchInternalState.update {
+                    it.copy(
+                        isSearching = false,
+                        errorMessage = when {
+                            hasLocal -> null
+                            !isInternetAvailable() -> "Internet connection unavailable."
+                            else -> "Unable to search right now. Try again."
+                        },
                     )
                 }
             }
@@ -531,7 +674,45 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Spotify Web Session Capture & Playlist Import (Mochy-adapted)
+    // Spotify OAuth 2.0 PKCE + Web Session Capture & Playlist Import (Mochy-adapted)
+    fun prepareSpotifySignIn(
+        onLaunchPkce: (Uri) -> Unit,
+        onLaunchWebCapture: () -> Unit,
+    ) {
+        if (!isInternetAvailable()) {
+            val offlineMsg = "Internet connection unavailable."
+            spotifyPlaylistManager.onAuthFailure(offlineMsg)
+            showMessage(offlineMsg)
+            return
+        }
+        if (SpotifyOAuthPkce.isClientIdConfigured()) {
+            val authUri = spotifyPlaylistManager.beginPkceAuth()
+            onLaunchPkce(authUri)
+        } else {
+            spotifyPlaylistManager.setConnectingStatus("Connecting to Spotify...")
+            onLaunchWebCapture()
+        }
+    }
+
+    fun handleSpotifyOAuthRedirect(uri: Uri?) {
+        if (uri == null || !SpotifyOAuthPkce.isSpotifyCallbackUri(uri)) return
+        viewModelScope.launch {
+            val state = spotifyPlaylistManager.completePkceCallback(uri)
+            when {
+                state.isSignedIn -> {
+                    val who = state.displayName?.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
+                    showMessage("Connected to Spotify$who")
+                }
+                !state.errorMessage.isNullOrBlank() -> showMessage(state.errorMessage)
+                !state.statusMessage.isNullOrBlank() -> showMessage(state.statusMessage)
+            }
+        }
+    }
+
+    fun onSpotifySignInCancelled() {
+        spotifyPlaylistManager.onSignInCancelled("Spotify sign-in was cancelled.")
+    }
+
     fun onSpotifyWebHeader(name: String, value: String, url: String): Boolean =
         spotifyPlaylistManager.onCaptureHeader(name, value, url)
 
@@ -541,6 +722,12 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSpotifyError() = spotifyPlaylistManager.clearError()
 
     fun verifyAndLoadSpotifyPlaylists() {
+        if (!isInternetAvailable()) {
+            val offlineMsg = "Internet connection unavailable."
+            spotifyPlaylistManager.onAuthFailure(offlineMsg)
+            showMessage(offlineMsg)
+            return
+        }
         viewModelScope.launch {
             val state = spotifyPlaylistManager.verifyAndLoadPlaylists()
             if (state.isSignedIn) {
@@ -564,6 +751,18 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importSelectedSpotifyPlaylists(selectedIds: Set<String>) {
         if (selectedIds.isEmpty()) return
+        if (!isInternetAvailable()) {
+            val offlineMsg = "Internet connection unavailable."
+            _importState.value = ImportUiState(
+                isImporting = false,
+                providerName = "Spotify",
+                isError = true,
+                canRetry = true,
+                statusMessage = offlineMsg,
+            )
+            showMessage(offlineMsg)
+            return
+        }
         val available = spotifySession.value.playlists.filter { it.id in selectedIds }
         if (available.isEmpty()) return
 

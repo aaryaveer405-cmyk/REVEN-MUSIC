@@ -42,8 +42,9 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
 
     private val fastClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
+            .connectTimeout(3500, TimeUnit.MILLISECONDS)
+            .readTimeout(3500, TimeUnit.MILLISECONDS)
+            .callTimeout(5500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -87,14 +88,14 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
 
         // 1. Official JioSaavn API
         val officialUrl = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&n=$limit&p=1&q=$enc"
-        val officialJson = getJson(officialUrl)
+        val officialJson = getJson(officialUrl, client = fastClient)
         val officialList = parseOfficialTrackArray(officialJson?.optJSONArray("results"))
         if (officialList.isNotEmpty()) return officialList.take(limit)
 
         // 2. Open-source Saavn API mirrors
         for (host in mirrorHosts) {
             val mirrorUrl = "$host/api/search/songs?query=$enc&limit=$limit"
-            val mirrorJson = getJson(mirrorUrl)
+            val mirrorJson = getJson(mirrorUrl, client = fastClient)
             val dataObj = mirrorJson?.optJSONObject("data")
             val results = dataObj?.optJSONArray("results") ?: mirrorJson?.optJSONArray("results")
             val parsed = parseMirrorTrackArray(results)
@@ -107,7 +108,7 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         for (host in mirrorHosts) {
-            val json = getJson("$host/api/search/artists?query=$enc&limit=$limit") ?: continue
+            val json = getJson("$host/api/search/artists?query=$enc&limit=$limit", client = fastClient) ?: continue
             val results = json.optJSONObject("data")?.optJSONArray("results") ?: continue
             val list = buildList {
                 for (i in 0 until results.length()) {
@@ -134,7 +135,7 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         for (host in mirrorHosts) {
-            val json = getJson("$host/api/search/albums?query=$enc&limit=$limit") ?: continue
+            val json = getJson("$host/api/search/albums?query=$enc&limit=$limit", client = fastClient) ?: continue
             val results = json.optJSONObject("data")?.optJSONArray("results") ?: continue
             val list = buildList {
                 for (i in 0 until results.length()) {
@@ -170,7 +171,7 @@ class JioSaavnProvider(private val okHttpClient: OkHttpClient) : MusicCatalogPro
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         for (host in mirrorHosts) {
-            val json = getJson("$host/api/search/playlists?query=$enc&limit=$limit") ?: continue
+            val json = getJson("$host/api/search/playlists?query=$enc&limit=$limit", client = fastClient) ?: continue
             val results = json.optJSONObject("data")?.optJSONArray("results") ?: continue
             val list = buildList {
                 for (i in 0 until results.length()) {

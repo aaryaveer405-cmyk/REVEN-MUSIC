@@ -46,6 +46,14 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
             .build()
     }
 
+    private val searchClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(3200, TimeUnit.MILLISECONDS)
+            .readTimeout(3200, TimeUnit.MILLISECONDS)
+            .callTimeout(5000, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     private val pipedInstances = listOf(
         "https://api.piped.private.coffee",
         "https://pipedapi.kavin.rocks",
@@ -111,6 +119,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
             body = body,
             userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
             hostUrl = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
+            client = searchClient,
         )
         val parsedYtm = parseYtmSearchResponse(ytmJson)
         if (parsedYtm.isNotEmpty()) return@withContext parsedYtm.take(limit)
@@ -131,6 +140,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
             endpoint = "search",
             body = ytBody,
             userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            client = searchClient,
         )
         parseYtWebSearchResponse(ytJson).take(limit)
     }
@@ -322,8 +332,12 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         }
     }
 
-    private suspend fun getJsonPiped(path: String): JSONObject? = withContext(Dispatchers.IO) {
-        val ordered = listOf(preferredPipedHost) + pipedInstances.filter { it != preferredPipedHost }
+    private suspend fun getJsonPiped(
+        path: String,
+        client: OkHttpClient = okHttpClient,
+        maxHosts: Int = pipedInstances.size,
+    ): JSONObject? = withContext(Dispatchers.IO) {
+        val ordered = (listOf(preferredPipedHost) + pipedInstances.filter { it != preferredPipedHost }).take(maxHosts)
         for (host in ordered) {
             val req = Request.Builder()
                 .url("$host$path")
@@ -331,7 +345,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
                 .header("User-Agent", "REVEN-Android/8.70.00")
                 .build()
             val json = runCatching {
-                okHttpClient.newCall(req).execute().use { resp ->
+                client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
                     if (body.startsWith("{")) JSONObject(body) else null
@@ -345,14 +359,18 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         null
     }
 
-    private suspend fun getArrayInvidious(path: String): JSONArray? = withContext(Dispatchers.IO) {
-        for (host in invidiousInstances) {
+    private suspend fun getArrayInvidious(
+        path: String,
+        client: OkHttpClient = okHttpClient,
+        maxHosts: Int = invidiousInstances.size,
+    ): JSONArray? = withContext(Dispatchers.IO) {
+        for (host in invidiousInstances.take(maxHosts)) {
             val req = Request.Builder()
                 .url("$host$path")
                 .header("Accept", "application/json")
                 .build()
             val arr = runCatching {
-                okHttpClient.newCall(req).execute().use { resp ->
+                client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string().orEmpty()
                     if (body.startsWith("[")) JSONArray(body) else null
@@ -389,20 +407,20 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         if (directInnerTube.isNotEmpty()) return directInnerTube.take(limit)
 
         val enc = URLEncoder.encode(query, "UTF-8")
-        val pipedSongs = getJsonPiped("/search?q=$enc&filter=music_songs")
-            ?: getJsonPiped("/search?q=$enc&filter=all")
+        val pipedSongs = getJsonPiped("/search?q=$enc&filter=music_songs", client = searchClient, maxHosts = 2)
+            ?: getJsonPiped("/search?q=$enc&filter=all", client = searchClient, maxHosts = 2)
         val parsed = parsePipedItems(pipedSongs?.optJSONArray("items"), filterMusic = true)
         if (parsed.isNotEmpty()) return parsed.take(limit)
 
-        val invArr = getArrayInvidious("/api/v1/search?q=$enc&type=video")
+        val invArr = getArrayInvidious("/api/v1/search?q=$enc&type=video", client = searchClient, maxHosts = 1)
         return parseInvidiousArray(invArr).take(limit)
     }
 
     override suspend fun searchArtists(query: String, limit: Int): List<Artist> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJsonPiped("/search?q=$enc&filter=music_artists")
-            ?: getJsonPiped("/search?q=$enc&filter=channels")
+        val json = getJsonPiped("/search?q=$enc&filter=music_artists", client = searchClient, maxHosts = 2)
+            ?: getJsonPiped("/search?q=$enc&filter=channels", client = searchClient, maxHosts = 1)
             ?: return emptyList()
         val items = json.optJSONArray("items") ?: return emptyList()
         return buildList {
@@ -427,7 +445,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
     override suspend fun searchAlbums(query: String, limit: Int): List<Album> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJsonPiped("/search?q=$enc&filter=music_albums") ?: return emptyList()
+        val json = getJsonPiped("/search?q=$enc&filter=music_albums", client = searchClient, maxHosts = 2) ?: return emptyList()
         val items = json.optJSONArray("items") ?: return emptyList()
         return buildList {
             for (i in 0 until items.length()) {
@@ -451,8 +469,8 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
     override suspend fun searchPlaylists(query: String, limit: Int): List<Playlist> {
         if (query.isBlank()) return emptyList()
         val enc = URLEncoder.encode(query, "UTF-8")
-        val json = getJsonPiped("/search?q=$enc&filter=music_playlists")
-            ?: getJsonPiped("/search?q=$enc&filter=playlists")
+        val json = getJsonPiped("/search?q=$enc&filter=music_playlists", client = searchClient, maxHosts = 2)
+            ?: getJsonPiped("/search?q=$enc&filter=playlists", client = searchClient, maxHosts = 1)
             ?: return emptyList()
         val items = json.optJSONArray("items") ?: return emptyList()
         return buildList {
@@ -664,7 +682,7 @@ class PipedYouTubeProvider(private val okHttpClient: OkHttpClient) : MusicCatalo
         val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$enc"
         val req = Request.Builder().url(url).build()
         runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            searchClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
                 val arr = JSONArray(resp.body?.string().orEmpty())
                 val sugArr = arr.optJSONArray(1) ?: return@use emptyList()
