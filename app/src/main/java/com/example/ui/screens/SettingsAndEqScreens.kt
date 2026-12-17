@@ -1,9 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +35,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Extension
@@ -32,7 +43,6 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -52,6 +62,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,8 +93,14 @@ import com.example.domain.model.PlayerStyle
 import com.example.domain.model.ThemePreference
 import com.example.domain.model.UpdateReleaseInfo
 import com.example.ui.components.RevenTopBar
+import com.example.ui.components.pressScale
 import com.example.ui.performance.DeviceCapabilities
+import com.example.ui.performance.LocalPerformanceConfig
 import com.example.ui.performance.ResolvedPerformanceConfig
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -137,9 +155,9 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF000000)),
+            .background(ObsidianBlack),
     ) {
-        // Top header matching screenshot 8
+        // Top header aligned with Mochy AMOLED clean hierarchy
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -153,10 +171,12 @@ fun SettingsScreen(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF17171A),
+                    color = ObsidianSurfaceElevated,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(38.dp)
                         .clip(CircleShape)
+                        .border(0.6.dp, ObsidianHairline, CircleShape)
                         .clickable(onClick = onBack)
                         .testTag("top_bar_back"),
                 ) {
@@ -180,10 +200,11 @@ fun SettingsScreen(
             }
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1A1A1E))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .background(ObsidianSurfaceElevated)
+                    .border(0.8.dp, ObsidianHairline, CircleShape)
                     .clickable(onClick = onOpenProfile),
                 contentAlignment = Alignment.Center,
             ) {
@@ -212,15 +233,15 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Live "Search settings" bar matching screenshot 5 & 8
+            // Live "Search settings" pill bar
             item(key = "set_search_bar") {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFF17171A),
+                    color = ObsidianSurfaceElevated,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50)),
+                        .border(0.6.dp, ObsidianHairline, RoundedCornerShape(50)),
                 ) {
                     Row(
                         modifier = Modifier
@@ -259,7 +280,7 @@ fun SettingsScreen(
                         if (settingsQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { settingsQuery = "" },
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize().size(28.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -273,15 +294,15 @@ fun SettingsScreen(
                 }
             }
 
-            // Recommended for you card matching screenshot 8
+            // Recommended for you card
             if (normalized.isBlank()) {
                 item(key = "set_recommended") {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = Color(0xFF141418),
+                        color = ObsidianSurface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+                            .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp)),
                     ) {
                         Column(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)) {
                             Text(
@@ -300,16 +321,22 @@ fun SettingsScreen(
                     }
                 }
 
-                // Clean Audio Lab pill row matching screenshot 8
+                // Clean Audio Lab pill row
                 item(key = "set_audio_lab") {
+                    val labInteraction = remember { MutableInteractionSource() }
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = Color(0xFF141418),
+                        color = ObsidianSurface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                            .pressScale(labInteraction, pressedScale = 0.98f, reducedMotion = settings.reducedMotion)
+                            .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp))
                             .clip(RoundedCornerShape(22.dp))
-                            .clickable(onClick = onOpenEqualizer),
+                            .clickable(
+                                interactionSource = labInteraction,
+                                indication = androidx.compose.material3.ripple(),
+                                onClick = onOpenEqualizer,
+                            ),
                     ) {
                         Row(
                             modifier = Modifier
@@ -321,7 +348,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF232328)),
+                                    .background(Color(0xFF212127)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -356,41 +383,15 @@ fun SettingsScreen(
                 }
             }
 
-            // Now playing (Layout & Theme)
-            if (matchesQuery("now playing", "player", "style", "vinyl", "bedside", "layout")) {
-                item(key = "set_now_playing") {
+            // Playback (Crossfade, Smooth Fade, Gapless, Autoplay)
+            if (matchesQuery("playback", "crossfade", "fade", "gapless", "autoplay")) {
+                item(key = "set_playback") {
                     SettingsAccordionPill(
                         icon = Icons.Rounded.PlayCircleOutline,
-                        title = "Now playing",
-                        expanded = isSectionExpanded("now_playing"),
-                        onToggle = { toggleSection("now_playing") },
-                    ) {
-                        Text("Now Playing Layout", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            PlayerStyle.entries.forEach { ps ->
-                                ChoiceChip(
-                                    label = ps.label,
-                                    selected = settings.playerStyle == ps,
-                                    onClick = { onUpdateSettings { it.copy(playerStyle = ps) } },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // App behaviour (Crossfade, Smooth Fade, Gapless, Autoplay)
-            if (matchesQuery("app behaviour", "playback", "crossfade", "fade", "gapless", "autoplay", "transitions")) {
-                item(key = "set_behaviour") {
-                    SettingsAccordionPill(
-                        icon = Icons.Rounded.Settings,
-                        title = "App behaviour",
-                        expanded = isSectionExpanded("behaviour"),
-                        onToggle = { toggleSection("behaviour") },
+                        title = "Playback",
+                        expanded = isSectionExpanded("playback"),
+                        reducedMotion = settings.reducedMotion,
+                        onToggle = { toggleSection("playback") },
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -432,6 +433,77 @@ fun SettingsScreen(
                 }
             }
 
+            // Now playing (Layout & Synced Lyrics options)
+            if (matchesQuery("now playing", "player", "style", "vinyl", "bedside", "layout", "lyrics", "scroll", "blur")) {
+                item(key = "set_now_playing") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Album,
+                        title = "Now playing",
+                        expanded = isSectionExpanded("now_playing"),
+                        reducedMotion = settings.reducedMotion,
+                        onToggle = { toggleSection("now_playing") },
+                    ) {
+                        Text("Now Playing Layout", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PlayerStyle.entries.forEach { ps ->
+                                ChoiceChip(
+                                    label = ps.label,
+                                    selected = settings.playerStyle == ps,
+                                    onClick = { onUpdateSettings { it.copy(playerStyle = ps) } },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = ObsidianHairline)
+                        Spacer(Modifier.height(8.dp))
+                        SettingsToggleRow(
+                            title = "Auto-scroll Synced Lyrics",
+                            subtitle = "Follow active line automatically during playback",
+                            checked = settings.lyricsAutoScroll,
+                            switchModifier = Modifier.testTag("settings_lyrics_autoscroll"),
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(lyricsAutoScroll = c) } },
+                        )
+                        SettingsToggleRow(
+                            title = "Blur Inactive Lyric Lines",
+                            subtitle = "Focus spotlight on the current sung line",
+                            checked = settings.lyricsBlurInactive,
+                            switchModifier = Modifier.testTag("settings_lyrics_blur"),
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(lyricsBlurInactive = c) } },
+                        )
+                    }
+                }
+            }
+
+            // App behaviour (Transitions & Update behaviour)
+            if (matchesQuery("app behaviour", "behavior", "transitions", "animations", "notifications", "updates")) {
+                item(key = "set_behaviour") {
+                    SettingsAccordionPill(
+                        icon = Icons.Rounded.Settings,
+                        title = "App behaviour",
+                        expanded = isSectionExpanded("behaviour"),
+                        reducedMotion = settings.reducedMotion,
+                        onToggle = { toggleSection("behaviour") },
+                    ) {
+                        SettingsToggleRow(
+                            title = "Smooth Navigation Transitions",
+                            subtitle = "Enable fluid tab & modal animations across screens",
+                            checked = !settings.reducedMotion,
+                            onCheckedChange = { smooth -> onUpdateSettings { it.copy(reducedMotion = !smooth) } },
+                        )
+                        SettingsToggleRow(
+                            title = "Update Available Notifications",
+                            subtitle = "Notify when a new GitHub Release is published",
+                            checked = settings.updateNotificationsEnabled,
+                            onCheckedChange = { c -> onUpdateSettings { it.copy(updateNotificationsEnabled = c) } },
+                        )
+                    }
+                }
+            }
+
             // Customisation (Theme, Fonts, Low-end mode)
             if (matchesQuery("customisation", "customization", "theme", "font", "reduced motion", "black", "amoled", "appearance")) {
                 item(key = "set_customisation") {
@@ -439,6 +511,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Palette,
                         title = "Customisation",
                         expanded = isSectionExpanded("customisation"),
+                        reducedMotion = settings.reducedMotion,
                         onToggle = { toggleSection("customisation") },
                     ) {
                         Text("Theme", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A9AA2))
@@ -487,6 +560,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Tune,
                         title = "Performance",
                         expanded = isSectionExpanded("performance"),
+                        reducedMotion = settings.reducedMotion,
                         onToggle = { toggleSection("performance") },
                     ) {
                         Text(
@@ -570,6 +644,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Storage,
                         title = "Storage",
                         expanded = isSectionExpanded("storage"),
+                        reducedMotion = settings.reducedMotion,
                         onToggle = { toggleSection("storage") },
                     ) {
                         SettingsToggleRow(
@@ -598,6 +673,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Extension,
                         title = "Integrations",
                         expanded = isSectionExpanded("integrations"),
+                        reducedMotion = settings.reducedMotion,
                         onToggle = { toggleSection("integrations") },
                     ) {
                         Text(
@@ -667,6 +743,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.GraphicEq,
                         title = "Audio quality",
                         expanded = isSectionExpanded("quality"),
+                        reducedMotion = settings.reducedMotion,
                         onToggle = { toggleSection("quality") },
                     ) {
                         Text(
@@ -702,6 +779,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.SystemUpdate,
                         title = "Updates & Legal",
                         expanded = isSectionExpanded("updates"),
+                        reducedMotion = settings.reducedMotion,
                         onToggle = { toggleSection("updates") },
                     ) {
                         Text(
@@ -799,22 +877,37 @@ private fun SettingsAccordionPill(
     icon: ImageVector,
     title: String,
     expanded: Boolean,
+    reducedMotion: Boolean = false,
     onToggle: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val effectiveReduced = reducedMotion || perfConfig.reducedTransitions
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (effectiveReduced) tween(80) else spring(dampingRatio = 0.82f, stiffness = 420f),
+        label = "accordion_chevron",
+    )
+
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color(0xFF141418),
+        color = ObsidianSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+            .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp)),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressScale(interactionSource, pressedScale = 0.985f, reducedMotion = effectiveReduced)
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = onToggle)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onToggle,
+                    )
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -822,7 +915,7 @@ private fun SettingsAccordionPill(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF232328)),
+                        .background(Color(0xFF212127)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -840,19 +933,25 @@ private fun SettingsAccordionPill(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = if (expanded) "Collapse" else "Expand",
                     tint = Color(0xFF8E8E93),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(chevronRotation),
                 )
             }
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (effectiveReduced) fadeIn(tween(80)) else expandVertically(tween(220)) + fadeIn(tween(200)),
+                exit = if (effectiveReduced) fadeOut(tween(60)) else shrinkVertically(tween(180)) + fadeOut(tween(140)),
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 ) {
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                    HorizontalDivider(color = ObsidianHairline)
                     Spacer(Modifier.height(12.dp))
                     content()
                 }
@@ -1014,10 +1113,10 @@ private fun SettingsCard(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF141418),
+        color = ObsidianSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+            .border(0.7.dp, ObsidianHairline, RoundedCornerShape(18.dp)),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1047,6 +1146,7 @@ private fun SettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    switchModifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -1060,7 +1160,11 @@ private fun SettingsToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = switchModifier,
+        )
     }
 }
 
@@ -1071,20 +1175,39 @@ private fun ChoiceChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) Color.White else ObsidianSurfaceElevated,
+        animationSpec = tween(if (perfConfig.reducedTransitions) 60 else 180),
+        label = "choice_chip_bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+        animationSpec = tween(if (perfConfig.reducedTransitions) 60 else 180),
+        label = "choice_chip_fg",
+    )
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (selected) Color.White else Color(0xFF1E1E24),
+        color = bgColor,
         modifier = modifier
+            .minimumInteractiveComponentSize()
+            .pressScale(interactionSource, pressedScale = 0.94f, reducedMotion = perfConfig.reducedTransitions)
+            .border(0.6.dp, ObsidianHairline, RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            ),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
 }

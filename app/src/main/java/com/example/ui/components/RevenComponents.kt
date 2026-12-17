@@ -1,19 +1,31 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
@@ -45,10 +56,12 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,16 +76,39 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.domain.model.PlaybackUiState
 import com.example.domain.model.Track
 import com.example.ui.performance.LocalPerformanceConfig
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurfaceGlass
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlin.math.abs
+
+fun Modifier.pressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.965f,
+    reducedMotion: Boolean = false,
+): Modifier = composed {
+    if (reducedMotion) return@composed this
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "press_scale",
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
 
 @Composable
 fun RevenLogoMark(
@@ -182,12 +218,20 @@ fun TrackRowItem(
     onLikeClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .pressScale(interactionSource, pressedScale = 0.985f, reducedMotion = perfConfig.reducedTransitions)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(
+                if (isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
+                else Color.Transparent,
+            )
+            .clickable(interactionSource = interactionSource, indication = androidx.compose.material3.ripple(), onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp)
             .testTag("track_row_${track.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -304,94 +348,148 @@ fun FloatingMiniPlayer(
     )
     AnimatedVisibility(
         visible = track != null && !isDismissed,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = if (perfConfig.reducedTransitions) fadeIn(tween(90))
+        else fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 2 },
+        exit = if (perfConfig.reducedTransitions) fadeOut(tween(80))
+        else fadeOut(tween(170)) + slideOutVertically(tween(200)) { it / 2 },
         modifier = modifier,
     ) {
         if (track != null) {
             val progress = if (playbackState.durationMs > 0L) {
                 (playbackState.positionMs.toFloat() / playbackState.durationMs).coerceIn(0f, 1f)
             } else 0f
-            var dragOffsetX by remember(track.id) { mutableFloatStateOf(0f) }
-            var dragOffsetY by remember(track.id) { mutableFloatStateOf(0f) }
+            var rawDragX by remember(track.id) { mutableFloatStateOf(0f) }
+            var rawDragY by remember(track.id) { mutableFloatStateOf(0f) }
+            var isDragging by remember(track.id) { mutableStateOf(false) }
+
+            val animDragX by animateFloatAsState(
+                targetValue = rawDragX,
+                animationSpec = if (isDragging || perfConfig.reducedTransitions) tween(0)
+                else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                label = "mini_drag_x",
+            )
+            val animDragY by animateFloatAsState(
+                targetValue = rawDragY,
+                animationSpec = if (isDragging || perfConfig.reducedTransitions) tween(0)
+                else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                label = "mini_drag_y",
+            )
+            val displayDragX = if (isDragging) rawDragX else animDragX
+            val displayDragY = if (isDragging) rawDragY else animDragY
+            val interactionSource = remember { MutableInteractionSource() }
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF151518).copy(alpha = 0.96f),
-                tonalElevation = if (perfConfig.enableComplexShadows) 6.dp else 0.dp,
-                shadowElevation = if (perfConfig.enableComplexShadows) 10.dp else 0.dp,
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianSurfaceGlass.copy(alpha = 0.95f),
+                tonalElevation = 0.dp,
+                shadowElevation = if (perfConfig.enableComplexShadows) 8.dp else 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .pressScale(interactionSource, pressedScale = 0.985f, reducedMotion = perfConfig.reducedTransitions)
                     .graphicsLayer {
-                        translationX = dragOffsetX
-                        translationY = dragOffsetY
-                        alpha = (1f - (dragOffsetY / 180f)).coerceIn(0.35f, 1f)
+                        translationX = displayDragX
+                        translationY = displayDragY
+                        alpha = when {
+                            displayDragY > 0f -> (1f - (displayDragY / 180f)).coerceIn(0.35f, 1f)
+                            displayDragY < 0f -> (1f - (abs(displayDragY) / 260f)).coerceIn(0.75f, 1f)
+                            else -> 1f
+                        }
                     }
                     .border(
                         width = 0.6.dp,
-                        color = Color.White.copy(alpha = 0.08f),
-                        shape = RoundedCornerShape(16.dp),
+                        color = ObsidianHairline,
+                        shape = RoundedCornerShape(18.dp),
                     )
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .pointerInput(track.id) {
+                        val expandThresholdPx = 26.dp.toPx()
+                        val dismissThresholdPx = 28.dp.toPx()
+                        val skipThresholdPx = 56.dp.toPx()
+                        val axisSlopPx = 6.dp.toPx()
+                        val maxHorizPx = 110.dp.toPx()
+                        val maxUpPx = 72.dp.toPx()
+                        val maxDownPx = 96.dp.toPx()
                         detectDragGestures(
+                            onDragStart = { isDragging = true },
                             onDragEnd = {
-                                if (dragOffsetY > 75f && abs(dragOffsetY) >= abs(dragOffsetX)) {
-                                    onDismiss()
-                                } else if (dragOffsetX < -90f) {
-                                    onSkipNext()
-                                } else if (dragOffsetX > 90f) {
-                                    onSkipPrevious()
+                                isDragging = false
+                                when {
+                                    rawDragY < -expandThresholdPx && abs(rawDragY) >= abs(rawDragX) -> onExpandPlayer()
+                                    rawDragY > dismissThresholdPx && abs(rawDragY) >= abs(rawDragX) -> onDismiss()
+                                    rawDragX < -skipThresholdPx -> onSkipNext()
+                                    rawDragX > skipThresholdPx -> onSkipPrevious()
                                 }
-                                dragOffsetX = 0f
-                                dragOffsetY = 0f
+                                rawDragX = 0f
+                                rawDragY = 0f
                             },
                             onDragCancel = {
-                                dragOffsetX = 0f
-                                dragOffsetY = 0f
+                                isDragging = false
+                                rawDragX = 0f
+                                rawDragY = 0f
                             },
                             onDrag = { _, dragAmount ->
-                                if (dragOffsetY == 0f && abs(dragAmount.x) > abs(dragAmount.y)) {
-                                    dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-150f, 150f)
-                                } else if (dragOffsetX == 0f && (dragAmount.y > 0f || dragOffsetY > 0f)) {
-                                    dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(0f, 150f)
+                                if (abs(rawDragY) < axisSlopPx && abs(dragAmount.x) > abs(dragAmount.y)) {
+                                    rawDragX = (rawDragX + dragAmount.x).coerceIn(-maxHorizPx, maxHorizPx)
+                                } else if (abs(rawDragX) < axisSlopPx) {
+                                    rawDragY = (rawDragY + dragAmount.y).coerceIn(-maxUpPx, maxDownPx)
                                 }
                             },
                         )
                     }
-                    .clickable(onClick = onExpandPlayer)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onExpandPlayer,
+                    )
                     .testTag("floating_mini_player"),
             ) {
                 Column {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TrackArtwork(
-                            artworkUrl = track.artworkUrl,
-                            contentDescription = "${track.title} artwork",
-                            size = 44.dp,
-                            cornerRadius = 8.dp,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = track.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        AnimatedContent(
+                            targetState = track,
+                            transitionSpec = {
+                                if (perfConfig.reducedTransitions) {
+                                    fadeIn(tween(80)) togetherWith fadeOut(tween(70))
+                                } else {
+                                    (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 5 })
+                                        .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 5 })
+                                }
+                            },
+                            contentKey = { it.id },
+                            label = "mini_player_track",
+                            modifier = Modifier.weight(1f),
+                        ) { displayedTrack ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TrackArtwork(
+                                    artworkUrl = displayedTrack.artworkUrl,
+                                    contentDescription = "${displayedTrack.title} artwork",
+                                    size = 44.dp,
+                                    cornerRadius = 10.dp,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = displayedTrack.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = displayedTrack.artist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = onTogglePlayPause,
@@ -447,7 +545,7 @@ fun FloatingMiniPlayer(
                             .fillMaxWidth()
                             .height(2.dp),
                         color = dynamicAccent,
-                        trackColor = Color.White.copy(alpha = 0.08f),
+                        trackColor = Color.White.copy(alpha = 0.06f),
                     )
                 }
             }
@@ -467,7 +565,15 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onAction != null) Modifier.clickable(onClick = onAction) else Modifier)
+            .then(
+                if (onAction != null) {
+                    Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable(onClick = onAction)
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -481,7 +587,7 @@ fun SectionHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (showChevron || onAction != null && actionLabel.isNullOrBlank()) {
+                if (showChevron || (onAction != null && actionLabel.isNullOrBlank())) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -509,7 +615,7 @@ fun SectionHeader(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onAction)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
     }

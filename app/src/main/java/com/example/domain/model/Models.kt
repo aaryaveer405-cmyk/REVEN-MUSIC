@@ -187,6 +187,8 @@ data class PlaybackSettings(
     val bassBoostStrength: Int = 0, // 0..1000
     val eqPresetIndex: Int = 0,
     val eqBandLevels: List<Int> = emptyList(),
+    val lyricsAutoScroll: Boolean = true,
+    val lyricsBlurInactive: Boolean = true,
 )
 
 @Immutable

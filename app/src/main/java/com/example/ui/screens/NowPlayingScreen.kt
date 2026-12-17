@@ -6,13 +6,17 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -22,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,6 +100,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -120,8 +126,10 @@ import com.example.domain.model.Track
 import com.example.ui.components.SleepTimerModalSheet
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.pressScale
 import com.example.ui.components.rememberArtworkAccentColor
 import com.example.ui.performance.LocalPerformanceConfig
+import com.example.ui.theme.ObsidianHairline
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -201,22 +209,52 @@ fun NowPlayingScreen(
         }
     }
 
+    var rawDragY by remember { mutableFloatStateOf(0f) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
+    val animatedDragY by animateFloatAsState(
+        targetValue = if (isDraggingSheet) rawDragY else 0f,
+        animationSpec = if (effectiveReducedMotion) {
+            tween(90)
+        } else {
+            spring(dampingRatio = 0.82f, stiffness = 420f)
+        },
+        label = "now_playing_drag_y",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationY = animatedDragY
+                val dragRatio = (animatedDragY / 760f).coerceIn(0f, 0.35f)
+                alpha = 1f - dragRatio
+                val scale = 1f - (dragRatio * 0.12f)
+                scaleX = scale
+                scaleY = scale
+            }
             .background(
                 if (playbackSettings.playerStyle == PlayerStyle.BEDSIDE) Color(0xFF040406)
                 else deepAtmosphere
             )
-            .pointerInput(Unit) {
-                var dragged = 0f
+            .pointerInput(activeTab) {
                 detectVerticalDragGestures(
-                    onDragStart = { dragged = 0f },
+                    onDragStart = {
+                        isDraggingSheet = true
+                        rawDragY = 0f
+                    },
                     onVerticalDrag = { _, dragAmount ->
-                        if (dragAmount > 0f) dragged += dragAmount
+                        val next = rawDragY + dragAmount
+                        rawDragY = if (next > 0f) next.coerceAtMost(620f) else 0f
+                    },
+                    onDragCancel = {
+                        isDraggingSheet = false
+                        rawDragY = 0f
                     },
                     onDragEnd = {
-                        if (dragged > 140f) {
+                        val finalDrag = rawDragY
+                        isDraggingSheet = false
+                        rawDragY = 0f
+                        if (finalDrag > 145f) {
                             if (activeTab != NowPlayingTab.ARTWORK) activeTab = NowPlayingTab.ARTWORK
                             else onCollapse()
                         }
@@ -241,15 +279,30 @@ fun NowPlayingScreen(
             return@Box
         }
 
-        // Full-bleed edge-to-edge top cover artwork fading seamlessly into atmospheric backdrop
-        if (playbackSettings.playerStyle == PlayerStyle.MODERN && activeTab == NowPlayingTab.ARTWORK) {
-            val context = LocalContext.current
+        if (playbackSettings.playerStyle != PlayerStyle.BEDSIDE) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.60f)
-                    .align(Alignment.TopCenter),
-            ) {
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(midAtmosphere.copy(alpha = 0.82f), deepAtmosphere, Color(0xFF0A0A0C))
+                        )
+                    ),
+            )
+        }
+
+        // Full-bleed edge-to-edge top cover artwork fading smoothly into atmospheric backdrop
+        AnimatedVisibility(
+            visible = playbackSettings.playerStyle == PlayerStyle.MODERN && activeTab == NowPlayingTab.ARTWORK,
+            enter = fadeIn(tween(if (effectiveReducedMotion) 80 else 240)),
+            exit = fadeOut(tween(if (effectiveReducedMotion) 60 else 190)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.60f)
+                .align(Alignment.TopCenter),
+        ) {
+            val context = LocalContext.current
+            Box(modifier = Modifier.fillMaxSize()) {
                 if (track.artworkUrl.isBlank()) {
                     Image(
                         painter = painterResource(id = R.drawable.img_cover_fallback_1796719733351),
@@ -297,16 +350,6 @@ fun NowPlayingScreen(
                         ),
                 )
             }
-        } else if (playbackSettings.playerStyle != PlayerStyle.BEDSIDE) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(midAtmosphere.copy(alpha = 0.82f), deepAtmosphere, Color(0xFF0A0A0C))
-                        )
-                    ),
-            )
         }
 
         // Dim scrim when expanded quick actions rail is open (matches screenshot 2)
@@ -414,62 +457,75 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Center flexible stage (Spacer for Modern Full-Bleed, or Disc/Clock/Lyrics/Queue)
+            // Center flexible stage with smooth animated tab switches
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                when (activeTab) {
-                    NowPlayingTab.ARTWORK -> {
-                        when (playbackSettings.playerStyle) {
-                            PlayerStyle.VINYL -> {
-                                VinylDiscArtwork(
-                                    artworkUrl = track.artworkUrl,
-                                    title = track.title,
-                                    isPlaying = playbackState.isPlaying,
-                                    reducedMotion = effectiveReducedMotion || !perfConfig.enableAmbientAnimation,
-                                    accentColor = dynamicAccent,
-                                )
-                            }
-                            PlayerStyle.BEDSIDE -> {
-                                BedsideClockArtwork(
-                                    track = track,
-                                    accentColor = Color.White,
-                                )
-                            }
-                            PlayerStyle.MODERN -> {
-                                // Open space lets full-bleed cover shine unobstructed!
-                                Spacer(Modifier.fillMaxSize())
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        if (effectiveReducedMotion) {
+                            fadeIn(tween(90)) togetherWith fadeOut(tween(70))
+                        } else {
+                            (fadeIn(tween(220)) + slideInVertically(tween(230)) { it / 18 }) togetherWith
+                                (fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 24 })
+                        }
+                    },
+                    label = "now_playing_stage",
+                ) { currentTab ->
+                    when (currentTab) {
+                        NowPlayingTab.ARTWORK -> {
+                            when (playbackSettings.playerStyle) {
+                                PlayerStyle.VINYL -> {
+                                    VinylDiscArtwork(
+                                        artworkUrl = track.artworkUrl,
+                                        title = track.title,
+                                        isPlaying = playbackState.isPlaying,
+                                        reducedMotion = effectiveReducedMotion || !perfConfig.enableAmbientAnimation,
+                                        accentColor = dynamicAccent,
+                                    )
+                                }
+                                PlayerStyle.BEDSIDE -> {
+                                    BedsideClockArtwork(
+                                        track = track,
+                                        accentColor = Color.White,
+                                    )
+                                }
+                                PlayerStyle.MODERN -> {
+                                    Spacer(Modifier.fillMaxSize())
+                                }
                             }
                         }
-                    }
-                    NowPlayingTab.LYRICS -> {
-                        Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                            SyncedLyricsPanel(
-                                lyricsResult = lyricsResult,
-                                isLoading = isLyricsLoading,
-                                currentPositionMs = playbackState.positionMs,
-                                reducedMotion = effectiveReducedMotion,
-                                enableBlur = perfConfig.enableBlur,
-                                onSeekTo = onSeekTo,
-                            )
+                        NowPlayingTab.LYRICS -> {
+                            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                                SyncedLyricsPanel(
+                                    lyricsResult = lyricsResult,
+                                    isLoading = isLyricsLoading,
+                                    currentPositionMs = playbackState.positionMs,
+                                    reducedMotion = effectiveReducedMotion,
+                                    enableBlur = perfConfig.enableBlur && playbackSettings.lyricsBlurInactive,
+                                    autoScroll = playbackSettings.lyricsAutoScroll,
+                                    onSeekTo = onSeekTo,
+                                )
+                            }
                         }
-                    }
-                    NowPlayingTab.QUEUE -> {
-                        Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                            InteractiveQueuePanel(
-                                playbackState = playbackState,
-                                autoplayEnabled = playbackSettings.autoplayEnabled,
-                                onJumpToIndex = onJumpToQueueIndex,
-                                onMoveItem = onMoveQueueItem,
-                                onRemoveItem = onRemoveQueueItem,
-                                onClearQueue = onClearQueue,
-                                onToggleAutoplay = onToggleAutoplay,
-                                onPlayRecommended = onPlayRecommended,
-                                onAddRecommended = onAddRecommendedToQueue,
-                            )
+                        NowPlayingTab.QUEUE -> {
+                            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                                InteractiveQueuePanel(
+                                    playbackState = playbackState,
+                                    autoplayEnabled = playbackSettings.autoplayEnabled,
+                                    onJumpToIndex = onJumpToQueueIndex,
+                                    onMoveItem = onMoveQueueItem,
+                                    onRemoveItem = onRemoveQueueItem,
+                                    onClearQueue = onClearQueue,
+                                    onToggleAutoplay = onToggleAutoplay,
+                                    onPlayRecommended = onPlayRecommended,
+                                    onAddRecommended = onAddRecommendedToQueue,
+                                )
+                            }
                         }
                     }
                 }
@@ -621,12 +677,20 @@ fun NowPlayingScreen(
                     }
                     Spacer(Modifier.width(10.dp))
                     // Heart circular pill
+                    val likeInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .pressScale(likeInteraction, pressedScale = 0.90f, reducedMotion = effectiveReducedMotion)
                             .size(42.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.14f))
-                            .clickable { onToggleLike(track) }
+                            .border(0.6.dp, ObsidianHairline, CircleShape)
+                            .clickable(
+                                interactionSource = likeInteraction,
+                                indication = androidx.compose.material3.ripple(bounded = true),
+                                onClick = { onToggleLike(track) },
+                            )
                             .testTag("now_playing_like"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -641,18 +705,26 @@ fun NowPlayingScreen(
                     // Expand quick-menu chevron circular pill
                     val chevronRot by animateFloatAsState(
                         targetValue = if (showQuickActions) 180f else 0f,
-                        animationSpec = tween(220),
+                        animationSpec = if (effectiveReducedMotion) tween(80) else spring(dampingRatio = 0.8f, stiffness = 420f),
                         label = "expand_rot",
                     )
+                    val expandInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .pressScale(expandInteraction, pressedScale = 0.90f, reducedMotion = effectiveReducedMotion)
                             .size(42.dp)
                             .clip(CircleShape)
                             .background(
                                 if (showQuickActions) Color.White.copy(alpha = 0.28f)
                                 else Color.White.copy(alpha = 0.14f)
                             )
-                            .clickable { showQuickActions = !showQuickActions }
+                            .border(0.6.dp, ObsidianHairline, CircleShape)
+                            .clickable(
+                                interactionSource = expandInteraction,
+                                indication = androidx.compose.material3.ripple(bounded = true),
+                                onClick = { showQuickActions = !showQuickActions },
+                            )
                             .testTag("now_playing_expand_actions"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -715,6 +787,9 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(16.dp))
 
                 // Bold centered transport buttons matching Mochy Now Playing screenshot
+                val prevInteraction = remember { MutableInteractionSource() }
+                val playInteraction = remember { MutableInteractionSource() }
+                val nextInteraction = remember { MutableInteractionSource() }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -722,7 +797,9 @@ fun NowPlayingScreen(
                 ) {
                     IconButton(
                         onClick = onSkipPrevious,
+                        interactionSource = prevInteraction,
                         modifier = Modifier
+                            .pressScale(prevInteraction, pressedScale = 0.90f, reducedMotion = effectiveReducedMotion)
                             .size(56.dp)
                             .testTag("now_playing_previous"),
                     ) {
@@ -736,7 +813,9 @@ fun NowPlayingScreen(
 
                     IconButton(
                         onClick = onTogglePlayPause,
+                        interactionSource = playInteraction,
                         modifier = Modifier
+                            .pressScale(playInteraction, pressedScale = 0.88f, reducedMotion = effectiveReducedMotion)
                             .size(68.dp)
                             .testTag("now_playing_play_pause"),
                     ) {
@@ -747,18 +826,33 @@ fun NowPlayingScreen(
                                 modifier = Modifier.size(34.dp),
                             )
                         } else {
-                            Icon(
-                                imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                tint = Color.White,
-                                modifier = Modifier.size(52.dp),
-                            )
+                            AnimatedContent(
+                                targetState = playbackState.isPlaying,
+                                transitionSpec = {
+                                    if (effectiveReducedMotion) {
+                                        fadeIn(tween(80)) togetherWith fadeOut(tween(60))
+                                    } else {
+                                        (fadeIn(tween(140)) + scaleIn(tween(160), initialScale = 0.82f)) togetherWith
+                                            (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.82f))
+                                    }
+                                },
+                                label = "now_playing_play_icon",
+                            ) { playing ->
+                                Icon(
+                                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playing) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(52.dp),
+                                )
+                            }
                         }
                     }
 
                     IconButton(
                         onClick = onSkipNext,
+                        interactionSource = nextInteraction,
                         modifier = Modifier
+                            .pressScale(nextInteraction, pressedScale = 0.90f, reducedMotion = effectiveReducedMotion)
                             .size(56.dp)
                             .testTag("now_playing_next"),
                     ) {
@@ -774,21 +868,27 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(22.dp))
 
                 // Bottom Peeking Synced Lyric Pill (tap opens full Lyrics tab!)
+                val lyricPillInteraction = remember { MutableInteractionSource() }
                 Surface(
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
                     color = Color.White.copy(alpha = 0.08f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp)
+                        .pressScale(lyricPillInteraction, pressedScale = 0.98f, reducedMotion = effectiveReducedMotion)
                         .border(
                             0.6.dp,
                             Color.White.copy(alpha = 0.12f),
                             RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
                         )
                         .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
-                        .clickable {
-                            activeTab = if (activeTab == NowPlayingTab.LYRICS) NowPlayingTab.ARTWORK else NowPlayingTab.LYRICS
-                        }
+                        .clickable(
+                            interactionSource = lyricPillInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = {
+                                activeTab = if (activeTab == NowPlayingTab.LYRICS) NowPlayingTab.ARTWORK else NowPlayingTab.LYRICS
+                            },
+                        )
                         .testTag("now_playing_lyric_pill"),
                 ) {
                     AnimatedContent(
@@ -906,6 +1006,7 @@ private fun SyncedLyricsPanel(
     currentPositionMs: Long,
     reducedMotion: Boolean,
     enableBlur: Boolean,
+    autoScroll: Boolean,
     onSeekTo: (Long) -> Unit,
 ) {
     if (isLoading) {
@@ -946,8 +1047,8 @@ private fun SyncedLyricsPanel(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(activeIndex) {
-        if (lyricsResult.isSynced && activeIndex >= 0) {
+    LaunchedEffect(activeIndex, autoScroll) {
+        if (autoScroll && lyricsResult.isSynced && activeIndex >= 0) {
             val target = (activeIndex - 2).coerceAtLeast(0)
             if (reducedMotion) listState.scrollToItem(target) else listState.animateScrollToItem(target)
         }
@@ -1072,16 +1173,25 @@ private fun InteractiveQueuePanel(
                     }
                     if (!isCurrent) {
                         if (index > 0) {
-                            IconButton(onClick = { onMoveItem(index, index - 1) }, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                onClick = { onMoveItem(index, index - 1) },
+                                modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
+                            ) {
                                 Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                         }
                         if (index < playbackState.queue.lastIndex) {
-                            IconButton(onClick = { onMoveItem(index, index + 1) }, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                onClick = { onMoveItem(index, index + 1) },
+                                modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
+                            ) {
                                 Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                         }
-                        IconButton(onClick = { onRemoveItem(index) }, modifier = Modifier.size(32.dp)) {
+                        IconButton(
+                            onClick = { onRemoveItem(index) },
+                            modifier = Modifier.minimumInteractiveComponentSize().size(32.dp),
+                        ) {
                             Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }

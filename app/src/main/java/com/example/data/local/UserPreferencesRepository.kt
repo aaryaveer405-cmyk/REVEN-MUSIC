@@ -58,6 +58,8 @@ class UserPreferencesRepository(private val context: Context) {
         val BASS_BOOST = intPreferencesKey("bass_boost")
         val EQ_PRESET = intPreferencesKey("eq_preset")
         val EQ_BANDS = stringPreferencesKey("eq_bands")
+        val LYRICS_AUTO_SCROLL = booleanPreferencesKey("lyrics_auto_scroll")
+        val LYRICS_BLUR_INACTIVE = booleanPreferencesKey("lyrics_blur_inactive")
 
         val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
         val DISMISSED_UPDATE_AT_MS = longPreferencesKey("dismissed_update_at_ms")
@@ -109,6 +111,8 @@ class UserPreferencesRepository(private val context: Context) {
             bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 0,
             eqPresetIndex = prefs[Keys.EQ_PRESET] ?: 0,
             eqBandLevels = bands,
+            lyricsAutoScroll = prefs[Keys.LYRICS_AUTO_SCROLL] ?: true,
+            lyricsBlurInactive = prefs[Keys.LYRICS_BLUR_INACTIVE] ?: true,
         )
     }
 
@@ -177,6 +181,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.BASS_BOOST] = updated.bassBoostStrength.coerceIn(0, 1000)
             prefs[Keys.EQ_PRESET] = updated.eqPresetIndex
             prefs[Keys.EQ_BANDS] = updated.eqBandLevels.joinToString(",")
+            prefs[Keys.LYRICS_AUTO_SCROLL] = updated.lyricsAutoScroll
+            prefs[Keys.LYRICS_BLUR_INACTIVE] = updated.lyricsBlurInactive
         }
     }
 

@@ -9,7 +9,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -105,8 +113,13 @@ import com.example.ui.components.RevenTopBar
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.UpiQrCodeImage
 import com.example.ui.components.buildUpiUri
+import com.example.ui.components.pressScale
 import com.example.ui.performance.LocalPerformanceConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -154,10 +167,12 @@ fun HubScreen(
         }
     }
 
+    val perfConfig = LocalPerformanceConfig.current
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF000000))
+            .background(ObsidianBlack)
             .testTag("hub_screen"),
         contentPadding = PaddingValues(bottom = 164.dp, top = 12.dp, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -189,7 +204,7 @@ fun HubScreen(
         item(key = "listener_id_card") {
             Surface(
                 shape = RoundedCornerShape(26.dp),
-                color = Color(0xFF101014),
+                color = ObsidianSurface,
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerInput(Unit) {
@@ -199,7 +214,7 @@ fun HubScreen(
                             }
                         }
                     }
-                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(26.dp)),
+                    .border(0.7.dp, ObsidianHairline, RoundedCornerShape(26.dp)),
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Surface(
@@ -351,6 +366,11 @@ fun HubScreen(
                     }
 
                     // Expandable "swipe down here!!" footer for Wrapped (no lock icon)
+                    val wrappedChevronRot by animateFloatAsState(
+                        targetValue = if (wrappedExpanded) 180f else 0f,
+                        animationSpec = if (perfConfig.reducedTransitions) tween(80) else spring(dampingRatio = 0.82f, stiffness = 420f),
+                        label = "wrapped_chevron",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -371,14 +391,20 @@ fun HubScreen(
                         )
                         Spacer(Modifier.width(4.dp))
                         Icon(
-                            imageVector = if (wrappedExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = Color(0xFF9A9AA2),
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(wrappedChevronRot),
                         )
                     }
 
-                    AnimatedVisibility(visible = wrappedExpanded) {
+                    AnimatedVisibility(
+                        visible = wrappedExpanded,
+                        enter = if (perfConfig.reducedTransitions) fadeIn(tween(80)) else expandVertically(tween(220)) + fadeIn(tween(200)),
+                        exit = if (perfConfig.reducedTransitions) fadeOut(tween(60)) else shrinkVertically(tween(180)) + fadeOut(tween(140)),
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -443,14 +469,20 @@ fun HubScreen(
 
         // Listening time card matching screenshot 6 & 7 ("0h | 41m   Total Listening time" + "View Stats >")
         item(key = "listening_time_bento") {
+            val statsInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF121215),
+                color = ObsidianSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                    .pressScale(statsInteraction, pressedScale = 0.98f, reducedMotion = perfConfig.reducedTransitions)
+                    .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp))
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = onOpenWrappedYearly),
+                    .clickable(
+                        interactionSource = statsInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onOpenWrappedYearly,
+                    ),
             ) {
                 Column(
                     modifier = Modifier
@@ -528,10 +560,10 @@ fun HubScreen(
         item(key = "version_bento_card") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF121215),
+                color = ObsidianSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+                    .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp)),
             ) {
                 Row(
                     modifier = Modifier
@@ -560,12 +592,19 @@ fun HubScreen(
                             color = Color.White,
                         )
                     }
+                    val aboutInteraction = remember { MutableInteractionSource() }
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color(0xFF28282E),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .pressScale(aboutInteraction, pressedScale = 0.94f, reducedMotion = perfConfig.reducedTransitions)
                             .clip(RoundedCornerShape(50))
-                            .clickable { showAboutModal = true }
+                            .clickable(
+                                interactionSource = aboutInteraction,
+                                indication = androidx.compose.material3.ripple(),
+                                onClick = { showAboutModal = true },
+                            )
                             .testTag("hub_about"),
                     ) {
                         Text(
@@ -581,14 +620,20 @@ fun HubScreen(
 
         // "meet da dev" pill card matching screenshot 2 & 7 with stacked circular avatars
         item(key = "hub_meet_dev_pill") {
+            val devInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF121215),
+                color = ObsidianSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                    .pressScale(devInteraction, pressedScale = 0.98f, reducedMotion = perfConfig.reducedTransitions)
+                    .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp))
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = onOpenMeetDev)
+                    .clickable(
+                        interactionSource = devInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onOpenMeetDev,
+                    )
                     .testTag("hub_meet_dev"),
             ) {
                 Row(
@@ -632,14 +677,20 @@ fun HubScreen(
 
         // Support pill matching screenshot 2 & 7 secondary community pill
         item(key = "hub_help_us_pill") {
+            val helpInteraction = remember { MutableInteractionSource() }
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF121215),
+                color = ObsidianSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                    .pressScale(helpInteraction, pressedScale = 0.98f, reducedMotion = perfConfig.reducedTransitions)
+                    .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp))
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = onOpenHelpUs)
+                    .clickable(
+                        interactionSource = helpInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onOpenHelpUs,
+                    )
                     .testTag("hub_help_us"),
             ) {
                 Row(
@@ -682,14 +733,20 @@ fun HubScreen(
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
+                val settingsInteraction = remember { MutableInteractionSource() }
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = Color(0xFF121215),
+                    color = ObsidianSurface,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                        .pressScale(settingsInteraction, pressedScale = 0.98f, reducedMotion = perfConfig.reducedTransitions)
+                        .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp))
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenSettings)
+                        .clickable(
+                            interactionSource = settingsInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = onOpenSettings,
+                        )
                         .testTag("hub_settings"),
                 ) {
                     Row(
@@ -727,10 +784,10 @@ fun HubScreen(
         item(key = "hub_menu_group") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = Color(0xFF121215),
+                color = ObsidianSurface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp)),
+                    .border(0.7.dp, ObsidianHairline, RoundedCornerShape(22.dp)),
             ) {
                 Column {
                     HubMenuRow(Icons.Rounded.Download, "Downloads", "Manage offline songs & storage", "hub_downloads", onOpenDownloads)
@@ -1056,6 +1113,7 @@ fun MeetDevScreen(
             ) {
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
@@ -1203,14 +1261,22 @@ private fun DevLinkPillRow(
     tag: String,
     onClick: () -> Unit,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF17171B),
+        color = ObsidianSurfaceElevated,
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
+            .pressScale(interactionSource, pressedScale = 0.98f, reducedMotion = perfConfig.reducedTransitions)
+            .border(0.6.dp, ObsidianHairline, RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            )
             .testTag(tag),
     ) {
         Box(

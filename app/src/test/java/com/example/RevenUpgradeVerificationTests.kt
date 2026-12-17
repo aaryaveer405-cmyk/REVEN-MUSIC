@@ -8,10 +8,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.RevenDatabase
@@ -34,16 +40,24 @@ import com.example.data.remote.SpotifyPlaylistSummary
 import com.example.data.remote.SpotifySessionState
 import com.example.data.remote.SpotifyTrackMetadata
 import com.example.data.repository.RevenRepository
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.remote.HomeFeedData
 import com.example.domain.model.ListeningStats
+import com.example.domain.model.PlaybackSettings
 import com.example.domain.model.PlaybackUiState
+import com.example.domain.model.Playlist
 import com.example.domain.model.SearchUiState
 import com.example.domain.model.Track
+import com.example.domain.model.UserProfile
 import com.example.ui.ImportUiState
+import com.example.ui.components.FloatingMiniPlayer
 import com.example.ui.components.ServiceWebViewHelper
 import com.example.ui.components.SpotifyImportContent
 import com.example.ui.components.SpotifyImportModalBottomSheet
+import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.RevenTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -691,5 +705,174 @@ class RevenUpgradeVerificationTests {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("spotify_reauthorize_button").performClick()
         assertTrue(reauthorized)
+    }
+
+    @Test
+    fun `home screen displays Your Playlists and Recently Added when real library data exists`() {
+        val heroTrack = Track(
+            id = "hero_1",
+            title = "Midnight City",
+            artist = "M83",
+            sourceProvider = "Audius",
+        )
+        val addedTrack = Track(
+            id = "added_2",
+            title = "Fresh Harvest",
+            artist = "Tycho",
+            sourceProvider = "Audius",
+        )
+        val samplePlaylist = Playlist(
+            id = "pl_home_1",
+            name = "Night Drive",
+            tracks = listOf(addedTrack),
+            isImported = true,
+            importSource = "Spotify",
+        )
+        composeTestRule.setContent {
+            RevenTheme {
+                HomeScreen(
+                    userProfile = UserProfile(name = "Aaryaveer"),
+                    feed = HomeFeedData(trending = listOf(heroTrack)),
+                    isLoading = false,
+                    playbackState = PlaybackUiState(),
+                    recentlyPlayed = emptyList(),
+                    recentlyAdded = listOf(addedTrack),
+                    playlists = listOf(samplePlaylist),
+                    forgottenFavorites = emptyList(),
+                    listeningStats = ListeningStats(),
+                    reducedMotion = true,
+                    onRefresh = {},
+                    onTrackClick = { _, _ -> },
+                    onTrackMore = {},
+                    onToggleLike = {},
+                    onArtistClick = {},
+                    onAlbumClick = {},
+                    onMoodClick = {},
+                    onOpenPlaylist = {},
+                    onResumeCurrent = {},
+                    onOpenProfile = {},
+                    onOpenHistory = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_feed_list").performScrollToKey("your_playlists_home")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Your Playlists").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Night Drive").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_feed_list").performScrollToKey("recently_added_home")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Recently Added").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Fresh Harvest").assertIsDisplayed()
+    }
+
+    @Test
+    fun `library screen Imported filter chip isolates imported playlists`() {
+        val localPlaylist = Playlist(id = "pl_local", name = "Gym Mix", isImported = false)
+        val importedPlaylist = Playlist(id = "pl_sp", name = "Spotify Focus", isImported = true, importSource = "Spotify")
+
+        composeTestRule.setContent {
+            RevenTheme {
+                LibraryScreen(
+                    playlists = listOf(localPlaylist, importedPlaylist),
+                    likedTracks = emptyList(),
+                    downloadedTracks = emptyList(),
+                    recentlyPlayed = emptyList(),
+                    listeningStats = ListeningStats(),
+                    playbackState = PlaybackUiState(),
+                    onCreatePlaylist = {},
+                    onOpenPlaylist = {},
+                    onPlaylistMore = {},
+                    onOpenLikedSongs = {},
+                    onOpenDownloads = {},
+                    onOpenHistory = {},
+                    onTrackClick = { _, _ -> },
+                    onTrackMore = {},
+                    onArtistClick = {},
+                    onAlbumClick = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("library_filter_imported").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Imported Playlists (1)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Spotify Focus").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Gym Mix").assertDoesNotExist()
+    }
+
+    @Test
+    fun `floating mini player supports swipe up to expand and swipe down to dismiss`() {
+        var expanded = false
+        var dismissed = false
+        val playing = Track(id = "mp_1", title = "Starlight", artist = "Muse", durationMs = 200_000L)
+
+        composeTestRule.setContent {
+            RevenTheme {
+                FloatingMiniPlayer(
+                    playbackState = PlaybackUiState(currentTrack = playing, isPlaying = true, positionMs = 45_000L, durationMs = 200_000L),
+                    isDismissed = false,
+                    onDismiss = { dismissed = true },
+                    onExpandPlayer = { expanded = true },
+                    onTogglePlayPause = {},
+                    onOpenQueue = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_mini_player").performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        assertTrue(expanded)
+
+        composeTestRule.onNodeWithTag("floating_mini_player").performTouchInput { swipeDown() }
+        composeTestRule.waitForIdle()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun `lyrics settings persist across repository instances and update from SettingsScreen`() {
+        runBlocking {
+            val prefsA = UserPreferencesRepository(app)
+            prefsA.updatePlaybackSettings {
+                it.copy(lyricsAutoScroll = false, lyricsBlurInactive = false)
+            }
+            val prefsB = UserPreferencesRepository(app)
+            val loaded = prefsB.playbackSettings.first()
+            assertFalse(loaded.lyricsAutoScroll)
+            assertFalse(loaded.lyricsBlurInactive)
+        }
+
+        var currentSettings by mutableStateOf(PlaybackSettings())
+        composeTestRule.setContent {
+            RevenTheme {
+                SettingsScreen(
+                    settings = currentSettings,
+                    playbackState = PlaybackUiState(),
+                    uniqueSongsCount = 0,
+                    storageUsedBytes = 0L,
+                    availableUpdate = null,
+                    updateCheckMessage = null,
+                    onBack = {},
+                    onUpdateSettings = { transform -> currentSettings = transform(currentSettings) },
+                    onOpenEqualizer = {},
+                    onOpenDownloads = {},
+                    onCheckUpdates = {},
+                    onOpenUpdatePopup = {},
+                    onOpenTerms = {},
+                    onOpenAbout = {},
+                    onOpenWrapped = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_list").performScrollToNode(hasText("Now playing"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Now playing").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_lyrics_autoscroll").performClick()
+        composeTestRule.onNodeWithTag("settings_lyrics_blur").performClick()
+        composeTestRule.waitForIdle()
+        assertFalse(currentSettings.lyricsAutoScroll)
+        assertFalse(currentSettings.lyricsBlurInactive)
     }
 }

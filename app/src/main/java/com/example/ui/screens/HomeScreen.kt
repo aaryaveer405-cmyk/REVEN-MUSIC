@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,12 +33,9 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +66,7 @@ import com.example.domain.model.Album
 import com.example.domain.model.Artist
 import com.example.domain.model.ListeningStats
 import com.example.domain.model.PlaybackUiState
+import com.example.domain.model.Playlist
 import com.example.domain.model.Track
 import com.example.domain.model.UserProfile
 import com.example.ui.components.AmbientGradientBackdrop
@@ -75,8 +74,11 @@ import com.example.ui.components.RevenLogoMark
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.pressScale
 import com.example.ui.components.rememberArtworkAccentColor
 import com.example.ui.performance.LocalPerformanceConfig
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurface
 
 @Composable
 fun HomeScreen(
@@ -85,6 +87,8 @@ fun HomeScreen(
     isLoading: Boolean,
     playbackState: PlaybackUiState,
     recentlyPlayed: List<Track>,
+    recentlyAdded: List<Track> = emptyList(),
+    playlists: List<Playlist> = emptyList(),
     forgottenFavorites: List<Track>,
     listeningStats: ListeningStats,
     reducedMotion: Boolean,
@@ -95,6 +99,7 @@ fun HomeScreen(
     onArtistClick: (Artist) -> Unit,
     onAlbumClick: (Album) -> Unit,
     onMoodClick: (String) -> Unit,
+    onOpenPlaylist: (Playlist) -> Unit = {},
     onResumeCurrent: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -166,9 +171,11 @@ fun HomeScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF1A1A1E))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(0.6.dp, ObsidianHairline, CircleShape)
                             .clickable(onClick = onOpenProfile)
                             .testTag("home_profile_avatar"),
                         contentAlignment = Alignment.Center,
@@ -199,15 +206,21 @@ fun HomeScreen(
                         ?: listeningStats.topArtists.firstOrNull()?.artist
                     val heroQueue = (feed.becauseArtistTracks + feed.quickPicks + feed.trending)
                         .distinctBy { it.id }
+                    val heroInteraction = remember { MutableInteractionSource() }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(224.dp)
+                            .height(220.dp)
                             .padding(horizontal = 16.dp)
+                            .pressScale(heroInteraction, pressedScale = 0.985f, reducedMotion = perfConfig.reducedTransitions)
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Color(0xFF141418))
-                            .clickable { onTrackClick(heroTrack, heroQueue) }
+                            .background(ObsidianSurface)
+                            .border(0.5.dp, ObsidianHairline, RoundedCornerShape(24.dp))
+                            .clickable(
+                                interactionSource = heroInteraction,
+                                indication = androidx.compose.material3.ripple(),
+                            ) { onTrackClick(heroTrack, heroQueue) }
                             .testTag("home_hero_card"),
                     ) {
                         if (heroTrack.artworkUrl.isNotBlank()) {
@@ -474,7 +487,7 @@ fun HomeScreen(
                                         }
                                         IconButton(
                                             onClick = { onTrackMore(track) },
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.MoreHoriz,
@@ -488,6 +501,74 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // Your Playlists carousel (real user & imported playlists)
+            if (playlists.isNotEmpty()) {
+                item(key = "your_playlists_home") {
+                    SectionHeader(
+                        title = "Your Playlists",
+                        subtitle = "${playlists.size} collection${if (playlists.size == 1) "" else "s"}",
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(playlists.take(12), key = { "home_pl_${it.id}" }) { pl ->
+                            val plInteraction = remember { MutableInteractionSource() }
+                            Column(
+                                modifier = Modifier
+                                    .width(142.dp)
+                                    .pressScale(plInteraction, reducedMotion = perfConfig.reducedTransitions)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(
+                                        interactionSource = plInteraction,
+                                        indication = androidx.compose.material3.ripple(),
+                                    ) { onOpenPlaylist(pl) }
+                                    .padding(2.dp)
+                                    .testTag("home_playlist_${pl.id}"),
+                            ) {
+                                TrackArtwork(
+                                    artworkUrl = pl.artworkUrl.ifBlank { pl.tracks.firstOrNull()?.artworkUrl.orEmpty() },
+                                    contentDescription = pl.name,
+                                    size = 138.dp,
+                                    cornerRadius = 14.dp,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = pl.name,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${pl.tracks.size} track${if (pl.tracks.size == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recently Added tracks carousel
+            if (recentlyAdded.isNotEmpty()) {
+                item(key = "recently_added_home") {
+                    SectionHeader(
+                        title = "Recently Added",
+                        subtitle = "Fresh additions to your library",
+                    )
+                    HorizontalTrackCarousel(
+                        tracks = recentlyAdded.take(12),
+                        currentTrackId = playbackState.currentTrack?.id,
+                        onTrackClick = { t -> onTrackClick(t, recentlyAdded) },
+                        onTrackMore = onTrackMore,
+                    )
                 }
             }
 
@@ -784,17 +865,23 @@ private fun HorizontalTrackCarousel(
     onTrackClick: (Track) -> Unit,
     onTrackMore: (Track) -> Unit,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(tracks, key = { it.id }) { track ->
             val isCurrent = track.id == currentTrackId
+            val cardInteraction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier
                     .width(148.dp)
+                    .pressScale(cardInteraction, pressedScale = 0.96f, reducedMotion = perfConfig.reducedTransitions)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { onTrackClick(track) }
+                    .clickable(
+                        interactionSource = cardInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                    ) { onTrackClick(track) }
                     .padding(2.dp)
                     .testTag("carousel_track_${track.id}"),
             ) {
@@ -822,22 +909,26 @@ private fun HorizontalTrackCarousel(
                             )
                         }
                     }
-                    Box(
+                    IconButton(
+                        onClick = { onTrackMore(track) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable { onTrackMore(track) },
-                        contentAlignment = Alignment.Center,
+                            .minimumInteractiveComponentSize(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Track options",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Track options",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

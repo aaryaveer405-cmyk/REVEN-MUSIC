@@ -36,9 +36,9 @@ private val RevenDarkColorScheme = darkColorScheme(
     surfaceContainerLow = ObsidianSurface,
     surfaceContainer = ObsidianSurfaceElevated,
     surfaceContainerHigh = ObsidianSurfaceHighest,
-    surfaceContainerHighest = Color(0xFF2B2B37),
+    surfaceContainerHighest = Color(0xFF2A2A32),
     outline = ObsidianDivider,
-    outlineVariant = Color(0xFF1D1D26),
+    outlineVariant = ObsidianHairline,
     error = Color(0xFFE57373),
     onError = Color.Black,
 )

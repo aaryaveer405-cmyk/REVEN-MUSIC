@@ -67,8 +67,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,8 +114,11 @@ import com.example.ui.components.TextInputDialog
 import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.clearServiceWebSession
 import com.example.ui.components.formatDurationMs
+import com.example.ui.components.pressScale
 import com.example.ui.navigation.RevenRoute
 import com.example.ui.performance.LocalPerformanceConfig
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurfaceGlass
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CollectionDetailScreen
 import com.example.ui.screens.DownloadsScreen
@@ -145,6 +150,26 @@ private fun NavDestination?.topTabIndex(): Int? = when {
     hasRoute<RevenRoute.Search>() -> 1
     hasRoute<RevenRoute.Library>() -> 2
     hasRoute<RevenRoute.Hub>() -> 3
+    else -> null
+}
+
+private fun NavDestination?.inferredTabSection(): Int? = when {
+    this == null -> null
+    hasRoute<RevenRoute.Home>() -> 0
+    hasRoute<RevenRoute.Search>() -> 1
+    hasRoute<RevenRoute.Library>() ||
+        hasRoute<RevenRoute.LibraryCategory>() ||
+        hasRoute<RevenRoute.PlaylistDetail>() ||
+        hasRoute<RevenRoute.LikedSongs>() ||
+        hasRoute<RevenRoute.Downloads>() ||
+        hasRoute<RevenRoute.History>() -> 2
+    hasRoute<RevenRoute.Hub>() ||
+        hasRoute<RevenRoute.Settings>() ||
+        hasRoute<RevenRoute.Equalizer>() ||
+        hasRoute<RevenRoute.About>() ||
+        hasRoute<RevenRoute.TermsFull>() ||
+        hasRoute<RevenRoute.MeetDev>() ||
+        hasRoute<RevenRoute.HelpUs>() -> 3
     else -> null
 }
 
@@ -395,13 +420,13 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     if (fromTab != null && toTab != null) {
                                         val dir = if (toTab >= fromTab) 1 else -1
                                         slideInHorizontally(
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                        ) { width -> (width * 0.08f * dir).toInt() } +
-                                            fadeIn(tween(190, easing = FastOutSlowInEasing))
+                                            animationSpec = tween(210, easing = FastOutSlowInEasing),
+                                        ) { width -> (width * 0.055f * dir).toInt() } +
+                                            fadeIn(tween(185, easing = FastOutSlowInEasing))
                                     } else {
                                         slideInHorizontally(
                                             animationSpec = tween(230, easing = FastOutSlowInEasing),
-                                        ) { width -> (width * 0.14f).toInt() } +
+                                        ) { width -> (width * 0.12f).toInt() } +
                                             fadeIn(tween(190, easing = FastOutSlowInEasing))
                                     }
                                 }
@@ -415,11 +440,11 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     if (fromTab != null && toTab != null) {
                                         val dir = if (toTab >= fromTab) -1 else 1
                                         slideOutHorizontally(
-                                            animationSpec = tween(200, easing = FastOutSlowInEasing),
-                                        ) { width -> (width * 0.06f * dir).toInt() } +
-                                            fadeOut(tween(160, easing = FastOutSlowInEasing))
+                                            animationSpec = tween(190, easing = FastOutSlowInEasing),
+                                        ) { width -> (width * 0.045f * dir).toInt() } +
+                                            fadeOut(tween(150, easing = FastOutSlowInEasing))
                                     } else {
-                                        fadeOut(tween(160, easing = FastOutSlowInEasing))
+                                        fadeOut(tween(155, easing = FastOutSlowInEasing))
                                     }
                                 }
                             },
@@ -519,12 +544,19 @@ fun RevenApp(viewModel: RevenViewModel) {
                             }
 
                             composable<RevenRoute.Home> {
+                                val recentlyAddedTracks = remember(downloadedTracks, likedTracks, playlists) {
+                                    (downloadedTracks + likedTracks + playlists.flatMap { it.tracks })
+                                        .distinctBy { it.id }
+                                        .take(16)
+                                }
                                 HomeScreen(
                                     userProfile = userProfile,
                                     feed = homeFeed,
                                     isLoading = isHomeLoading,
                                     playbackState = playbackState,
                                     recentlyPlayed = recentlyPlayed,
+                                    recentlyAdded = recentlyAddedTracks,
+                                    playlists = playlists,
                                     forgottenFavorites = forgottenFavorites,
                                     listeningStats = listeningStats,
                                     reducedMotion = settings.reducedMotion,
@@ -535,6 +567,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     onArtistClick = openArtist,
                                     onAlbumClick = openAlbum,
                                     onMoodClick = openMood,
+                                    onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
                                     onResumeCurrent = viewModel::togglePlayPause,
                                     onOpenProfile = { navController.navigate(RevenRoute.Hub) },
                                     onOpenHistory = { navController.navigate(RevenRoute.History) },
@@ -863,29 +896,39 @@ fun RevenApp(viewModel: RevenViewModel) {
                                     Spacer(Modifier.height(2.dp))
                                     // Mochy-style Floating Frosted Capsule Pill Bottom Navigation Bar (GPU-accelerated 60 FPS)
                                     val minimalMotion = settings.reducedMotion || settings.batterySaver
+                                    var rememberedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+                                    val exactTabIndex = currentDest.topTabIndex()
+                                    val inferredSectionIndex = currentDest.inferredTabSection()
+                                    LaunchedEffect(inferredSectionIndex) {
+                                        if (inferredSectionIndex != null) {
+                                            rememberedTabIndex = inferredSectionIndex
+                                        }
+                                    }
+                                    val activeIndex = (exactTabIndex ?: inferredSectionIndex ?: rememberedTabIndex)
+                                        .coerceIn(0, tabs.lastIndex)
+
                                     Surface(
                                         shape = RoundedCornerShape(36.dp),
-                                        color = Color(0xFF16161B).copy(alpha = 0.94f),
+                                        color = ObsidianSurfaceGlass.copy(alpha = 0.94f),
                                         shadowElevation = 0.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp)
-                                            .height(68.dp)
+                                            .padding(horizontal = 14.dp)
+                                            .height(66.dp)
                                             .border(
-                                                width = 0.8.dp,
-                                                color = Color.White.copy(alpha = 0.14f),
+                                                width = 0.6.dp,
+                                                color = ObsidianHairline,
                                                 shape = RoundedCornerShape(36.dp),
                                             ),
                                     ) {
-                                        val activeIndex = tabs.indexOfFirst { currentDest.hasRoute(it.route::class) }.coerceAtLeast(0)
                                         val animatedPillIndex by animateFloatAsState(
                                             targetValue = activeIndex.toFloat(),
                                             animationSpec = if (minimalMotion) {
                                                 tween(90)
                                             } else {
                                                 spring(
-                                                    dampingRatio = 0.82f,
-                                                    stiffness = 460f,
+                                                    dampingRatio = 0.80f,
+                                                    stiffness = 430f,
                                                 )
                                             },
                                             label = "bottom_nav_pill_slide",
@@ -894,12 +937,12 @@ fun RevenApp(viewModel: RevenViewModel) {
                                         BoxWithConstraints(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 8.dp),
+                                                .padding(horizontal = 7.dp),
                                             contentAlignment = Alignment.CenterStart,
                                         ) {
                                             val density = LocalDensity.current
                                             val tabWidth = maxWidth / tabs.size
-                                            val pillPadding = 4.dp
+                                            val pillPadding = 3.dp
                                             val tabWidthPx = with(density) { tabWidth.toPx() }
                                             val pillPaddingPx = with(density) { pillPadding.toPx() }
                                             // GPU-composited sliding frosted capsule pill (zero layout re-measure)
@@ -909,12 +952,12 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                         translationX = (tabWidthPx * animatedPillIndex) + pillPaddingPx
                                                     }
                                                     .width(tabWidth - (pillPadding * 2))
-                                                    .height(54.dp)
+                                                    .height(52.dp)
                                                     .clip(RoundedCornerShape(28.dp))
-                                                    .background(Color.White.copy(alpha = 0.20f))
+                                                    .background(Color.White.copy(alpha = 0.16f))
                                                     .border(
-                                                        width = 0.6.dp,
-                                                        color = Color.White.copy(alpha = 0.22f),
+                                                        width = 0.5.dp,
+                                                        color = Color.White.copy(alpha = 0.16f),
                                                         shape = RoundedCornerShape(28.dp),
                                                     ),
                                             )
@@ -925,28 +968,30 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 tabs.forEachIndexed { index, tab ->
-                                                    val selected = activeIndex == index
+                                                    val highlighted = activeIndex == index
+                                                    val isExactRoute = exactTabIndex == index
+                                                    val tabInteraction = remember { MutableInteractionSource() }
                                                     val iconScale by animateFloatAsState(
-                                                        targetValue = if (selected) 1.08f else 0.94f,
+                                                        targetValue = if (highlighted) 1.09f else 0.94f,
                                                         animationSpec = if (minimalMotion) {
                                                             tween(80)
                                                         } else {
-                                                            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)
+                                                            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
                                                         },
                                                         label = "tab_icon_scale",
                                                     )
                                                     val itemShiftPx by animateFloatAsState(
-                                                        targetValue = if (selected) -1.5f else 0f,
-                                                        animationSpec = if (minimalMotion) tween(80) else tween(200, easing = FastOutSlowInEasing),
+                                                        targetValue = if (highlighted) -1.2f else 0.5f,
+                                                        animationSpec = if (minimalMotion) tween(80) else tween(190, easing = FastOutSlowInEasing),
                                                         label = "tab_shift_y",
                                                     )
                                                     val contentTint by animateColorAsState(
-                                                        targetValue = if (selected) Color.White else Color(0xFF94949D),
+                                                        targetValue = if (highlighted) Color.White else Color(0xFF90909A),
                                                         animationSpec = tween(if (minimalMotion) 70 else 180),
                                                         label = "tab_tint",
                                                     )
                                                     val labelAlpha by animateFloatAsState(
-                                                        targetValue = if (selected) 1f else 0.72f,
+                                                        targetValue = if (highlighted) 1f else 0.74f,
                                                         animationSpec = tween(if (minimalMotion) 70 else 180),
                                                         label = "tab_label_alpha",
                                                     )
@@ -954,12 +999,16 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .height(54.dp)
+                                                            .pressScale(tabInteraction, pressedScale = 0.92f, reducedMotion = minimalMotion)
                                                             .clip(RoundedCornerShape(28.dp))
                                                             .clickable(
-                                                                interactionSource = remember { MutableInteractionSource() },
-                                                                indication = null,
+                                                                interactionSource = tabInteraction,
+                                                                indication = androidx.compose.material3.ripple(
+                                                                    bounded = true,
+                                                                    color = Color.White.copy(alpha = 0.14f),
+                                                                ),
                                                             ) {
-                                                                if (!selected) {
+                                                                if (!isExactRoute) {
                                                                     navController.navigate(tab.route) {
                                                                         popUpTo<RevenRoute.Home> { saveState = true }
                                                                         launchSingleTop = true
@@ -972,7 +1021,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                         verticalArrangement = Arrangement.Center,
                                                     ) {
                                                         Icon(
-                                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                            imageVector = if (highlighted) tab.selectedIcon else tab.unselectedIcon,
                                                             contentDescription = tab.label,
                                                             tint = contentTint,
                                                             modifier = Modifier
@@ -988,14 +1037,14 @@ fun RevenApp(viewModel: RevenViewModel) {
                                                             text = tab.label,
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontSize = 10.sp,
-                                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
                                                             ),
                                                             color = contentTint,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.graphicsLayer {
                                                                 alpha = labelAlpha
-                                                                val ls = if (selected) 1f else 0.94f
+                                                                val ls = if (highlighted) 1f else 0.94f
                                                                 scaleX = ls
                                                                 scaleY = ls
                                                             },
@@ -1055,8 +1104,18 @@ fun RevenApp(viewModel: RevenViewModel) {
             // Full-screen Now Playing overlay
             AnimatedVisibility(
                 visible = showNowPlaying,
-                enter = if (settings.reducedMotion || performanceConfig.reducedTransitions) fadeIn(tween(110)) else slideInVertically { it } + fadeIn(),
-                exit = if (settings.reducedMotion || performanceConfig.reducedTransitions) fadeOut(tween(90)) else slideOutVertically { it } + fadeOut(),
+                enter = if (settings.reducedMotion || performanceConfig.reducedTransitions) {
+                    fadeIn(tween(110))
+                } else {
+                    slideInVertically(tween(290, easing = FastOutSlowInEasing)) { it } +
+                        fadeIn(tween(220, easing = FastOutSlowInEasing))
+                },
+                exit = if (settings.reducedMotion || performanceConfig.reducedTransitions) {
+                    fadeOut(tween(90))
+                } else {
+                    slideOutVertically(tween(250, easing = FastOutSlowInEasing)) { it } +
+                        fadeOut(tween(190, easing = FastOutSlowInEasing))
+                },
             ) {
                 NowPlayingScreen(
                     playbackState = playbackState,

@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +74,10 @@ import com.example.domain.model.SearchUiState
 import com.example.domain.model.Track
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.pressScale
+import com.example.ui.performance.LocalPerformanceConfig
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurfaceElevated
 
 private enum class SearchFilter(val label: String) {
     ALL("All"),
@@ -168,9 +176,11 @@ fun SearchScreen(
             )
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1A1A1E))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(0.6.dp, ObsidianHairline, CircleShape)
                     .clickable(onClick = onOpenProfile),
                 contentAlignment = Alignment.Center,
             ) {
@@ -190,31 +200,35 @@ fun SearchScreen(
         // Mochy-style Full-Width Pill Search Bar
         Surface(
             shape = RoundedCornerShape(50),
-            color = Color(0xFF1A1A1E),
+            color = ObsidianSurfaceElevated,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .height(48.dp),
+                .height(48.dp)
+                .border(0.6.dp, ObsidianHairline, RoundedCornerShape(50)),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp),
+                    .padding(start = 14.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isSearchFocused || searchState.query.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Exit search focus",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clickable {
-                                onQueryChange("")
-                                isSearchFocused = false
-                                focusManager.clearFocus()
-                            },
-                    )
+                    IconButton(
+                        onClick = {
+                            onQueryChange("")
+                            isSearchFocused = false
+                            focusManager.clearFocus()
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Exit search focus",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -223,7 +237,7 @@ fun SearchScreen(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (searchState.query.isEmpty()) {
                         Text(
@@ -258,7 +272,7 @@ fun SearchScreen(
                     IconButton(
                         onClick = { onQueryChange("") },
                         modifier = Modifier
-                            .size(32.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("search_clear_button"),
                     ) {
                         Icon(
@@ -279,9 +293,19 @@ fun SearchScreen(
             ) {
                 items(SearchFilter.entries, key = { it.name }) { filter ->
                     val selected = activeFilter == filter
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) Color(0xFFE5E5EA) else ObsidianSurfaceElevated,
+                        animationSpec = tween(170),
+                        label = "search_filter_bg",
+                    )
+                    val pillText by animateColorAsState(
+                        targetValue = if (selected) Color(0xFF0A0A0C) else MaterialTheme.colorScheme.onSurface,
+                        animationSpec = tween(170),
+                        label = "search_filter_fg",
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (selected) Color(0xFFE5E5EA) else Color(0xFF1A1A1E),
+                        color = pillBg,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable { activeFilterName = filter.name }
@@ -290,7 +314,7 @@ fun SearchScreen(
                         Text(
                             text = filter.label,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = if (selected) Color(0xFF0A0A0C) else MaterialTheme.colorScheme.onSurface,
+                            color = pillText,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         )
                     }
@@ -364,7 +388,7 @@ fun SearchScreen(
                             )
                             IconButton(
                                 onClick = { onRemoveRecent(item) },
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -375,7 +399,7 @@ fun SearchScreen(
                             }
                             IconButton(
                                 onClick = { onQueryChange(item) },
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.NorthWest,
@@ -672,20 +696,27 @@ private fun MoodGenreGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .height(78.dp)
+            .pressScale(interactionSource, pressedScale = 0.96f, reducedMotion = perfConfig.reducedTransitions)
             .clip(RoundedCornerShape(16.dp))
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
                         tint.copy(alpha = 0.65f),
                         tint.copy(alpha = 0.25f),
-                        Color(0xFF161619),
+                        Color(0xFF141418),
                     )
                 )
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Text(

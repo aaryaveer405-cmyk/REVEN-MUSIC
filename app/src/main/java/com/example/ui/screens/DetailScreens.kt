@@ -82,6 +82,9 @@ import com.example.ui.components.RevenTopBar
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -218,7 +221,7 @@ fun PlaylistDetailScreen(
                                         mutable.add(index - 1, item)
                                         onReorderTracks(playlist.id, mutable)
                                     },
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize().size(30.dp),
                                 ) {
                                     Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
                                 }
@@ -231,7 +234,7 @@ fun PlaylistDetailScreen(
                                         mutable.add(index + 1, item)
                                         onReorderTracks(playlist.id, mutable)
                                     },
-                                    modifier = Modifier.size(30.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize().size(30.dp),
                                 ) {
                                     Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
                                 }
@@ -385,11 +388,11 @@ fun DownloadsScreen(
 
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = ObsidianSurface,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+                .border(0.7.dp, ObsidianHairline, RoundedCornerShape(16.dp)),
         ) {
             Row(
                 modifier = Modifier.padding(16.dp),
@@ -768,10 +771,12 @@ fun LibraryCategoryScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color(0xFF1A1A1E),
+                            color = ObsidianSurfaceElevated,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(40.dp)
                                 .clip(CircleShape)
+                                .border(0.6.dp, ObsidianHairline, CircleShape)
                                 .clickable(onClick = onBack)
                                 .testTag("top_bar_back"),
                         ) {
@@ -787,10 +792,12 @@ fun LibraryCategoryScreen(
                         if (category == "playlists") {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xFF1A1A1E),
+                                color = ObsidianSurfaceElevated,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(40.dp)
                                     .clip(CircleShape)
+                                    .border(0.6.dp, ObsidianHairline, CircleShape)
                                     .clickable { showCreatePlaylistDialog = true },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -852,10 +859,12 @@ fun LibraryCategoryScreen(
                         }
                         Surface(
                             shape = CircleShape,
-                            color = Color(0xFF1C1C20),
+                            color = ObsidianSurfaceElevated,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(42.dp)
                                 .clip(CircleShape)
+                                .border(0.6.dp, ObsidianHairline, CircleShape)
                                 .clickable(enabled = playablePool.isNotEmpty()) {
                                     onPlayAll(playablePool, true)
                                 },
@@ -872,10 +881,12 @@ fun LibraryCategoryScreen(
                         if (category == "playlists" || category == "albums") {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xFF1C1C20),
+                                color = ObsidianSurfaceElevated,
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(42.dp)
                                     .clip(CircleShape)
+                                    .border(0.6.dp, ObsidianHairline, CircleShape)
                                     .clickable { isGridView = !isGridView },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -894,11 +905,11 @@ fun LibraryCategoryScreen(
                     // Inline filter pill matching Mochy 00:18-00:26
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xFF17171A),
+                        color = ObsidianSurfaceElevated,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
-                            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50)),
+                            .border(0.6.dp, ObsidianHairline, RoundedCornerShape(50)),
                     ) {
                         Row(
                             modifier = Modifier
@@ -940,7 +951,7 @@ fun LibraryCategoryScreen(
                             if (filterQuery.isNotEmpty()) {
                                 IconButton(
                                     onClick = { filterQuery = "" },
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize().size(26.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,

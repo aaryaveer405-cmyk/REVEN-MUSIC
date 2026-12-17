@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -55,10 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -78,13 +80,18 @@ import com.example.ui.components.SpotifyBrandIcon
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackRowItem
+import com.example.ui.components.pressScale
 import com.example.ui.performance.LocalPerformanceConfig
+import com.example.ui.theme.ObsidianHairline
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
     LOCAL_DOWNLOADED("Local & downloaded"),
     CACHED("Cached"),
     HISTORY("History"),
+    IMPORTED("Imported"),
     SONGS("Songs"),
     PLAYLISTS("Playlists"),
     GENRES("Genres"),
@@ -192,6 +199,10 @@ fun LibraryScreen(
     val sortedPlaylists = remember(playlists, sortOrder) {
         if (sortOrder == LibrarySortOrder.TITLE_AZ) playlists.sortedBy { it.name.lowercase() } else playlists
     }
+    val importedPlaylists = remember(playlists, sortOrder) {
+        val base = playlists.filter { it.isImported }
+        if (sortOrder == LibrarySortOrder.TITLE_AZ) base.sortedBy { it.name.lowercase() } else base
+    }
 
     val normalizedQuery = libraryQuery.trim().lowercase()
 
@@ -249,10 +260,11 @@ fun LibraryScreen(
                     }
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .minimumInteractiveComponentSize()
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .border(0.8.dp, ObsidianHairline, CircleShape)
                             .clickable(onClick = onOpenProfile)
                             .testTag("library_profile_button"),
                         contentAlignment = Alignment.Center,
@@ -281,17 +293,17 @@ fun LibraryScreen(
         item(key = "lib_search_bar") {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color(0xFF17171A),
+                color = ObsidianSurfaceElevated,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .height(46.dp)
-                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(50)),
+                    .border(0.5.dp, ObsidianHairline, RoundedCornerShape(50)),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 14.dp),
+                        .padding(start = 14.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -325,7 +337,7 @@ fun LibraryScreen(
                     if (libraryQuery.isNotEmpty()) {
                         IconButton(
                             onClick = { libraryQuery = "" },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -347,14 +359,24 @@ fun LibraryScreen(
             ) {
                 items(LibraryFilter.entries, key = { it.name }) { filter ->
                     val active = selectedFilter == filter
+                    val pillColor by animateColorAsState(
+                        targetValue = if (active) Color.White else ObsidianSurfaceElevated,
+                        animationSpec = tween(170),
+                        label = "lib_filter_bg",
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (active) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(170),
+                        label = "lib_filter_fg",
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (active) Color.White else Color(0xFF17171A),
+                        color = pillColor,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .border(
-                                width = 0.6.dp,
-                                color = if (active) Color.Transparent else Color.White.copy(alpha = 0.08f),
+                                width = 0.5.dp,
+                                color = if (active) Color.Transparent else ObsidianHairline,
                                 shape = RoundedCornerShape(50),
                             )
                             .clickable { selectedFilterName = filter.name }
@@ -365,7 +387,7 @@ fun LibraryScreen(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                             ),
-                            color = if (active) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = labelColor,
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
                         )
                     }
@@ -752,6 +774,55 @@ fun LibraryScreen(
                     }
                 }
 
+                LibraryFilter.IMPORTED -> {
+                    item(key = "f_imp_head") {
+                        SectionHeader(
+                            title = "Imported Playlists (${importedPlaylists.size})",
+                            actionLabel = "Import",
+                            onAction = onOpenImport,
+                        )
+                    }
+                    if (importedPlaylists.isEmpty()) {
+                        item(key = "f_imp_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = ObsidianSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .border(0.5.dp, ObsidianHairline, RoundedCornerShape(18.dp)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = "No imported playlists yet.",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                    Text(
+                                        text = "Bring your Spotify playlists, public playlist links, or CSV/M3U files directly into REVEN.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    OutlinedButton(onClick = onOpenImport) {
+                                        Text("Open Playlist Importer")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(importedPlaylists, key = { "f_imp_pl_${it.id}" }) { pl ->
+                            LibraryPlaylistRow(
+                                playlist = pl,
+                                onOpen = { onOpenPlaylist(pl) },
+                                onMore = { onPlaylistMore(pl) },
+                            )
+                        }
+                    }
+                }
+
                 LibraryFilter.GENRES -> {
                     item(key = "f_genre_head") {
                         SectionHeader(title = "Your Library Genres")
@@ -767,11 +838,11 @@ fun LibraryScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFF141418),
+                                color = ObsidianSurface,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                    .border(0.5.dp, ObsidianHairline, RoundedCornerShape(16.dp))
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable {
                                         matching.firstOrNull()?.let { first -> onTrackClick(first, matching) }
@@ -861,14 +932,21 @@ private fun LibraryBentoCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF141418),
+        color = ObsidianSurface,
         modifier = modifier
             .height(106.dp)
-            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+            .pressScale(interactionSource, pressedScale = 0.965f, reducedMotion = perfConfig.reducedTransitions)
+            .border(0.5.dp, ObsidianHairline, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            )
             .testTag(tag),
     ) {
         Box(
@@ -918,7 +996,7 @@ private fun LibraryBentoCard(
                         modifier = Modifier
                             .offset(x = 6.dp, y = 4.dp)
                             .rotate(6f)
-                            .border(1.dp, Color(0xFF141418), RoundedCornerShape(8.dp)),
+                            .border(1.dp, ObsidianSurface, RoundedCornerShape(8.dp)),
                     )
                 } else {
                     Box(
@@ -951,14 +1029,21 @@ private fun WideLibraryBentoCard(
     tag: String,
     onClick: () -> Unit,
 ) {
+    val perfConfig = LocalPerformanceConfig.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF141418),
+        color = ObsidianSurface,
         modifier = Modifier
             .fillMaxWidth()
-            .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+            .pressScale(interactionSource, pressedScale = 0.98f, reducedMotion = perfConfig.reducedTransitions)
+            .border(0.5.dp, ObsidianHairline, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick,
+            )
             .testTag(tag),
     ) {
         Row(
@@ -992,7 +1077,7 @@ private fun WideLibraryBentoCard(
                         .size(42.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(badgeAccent.copy(alpha = 0.14f))
-                        .border(0.8.dp, badgeAccent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                        .border(0.6.dp, badgeAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

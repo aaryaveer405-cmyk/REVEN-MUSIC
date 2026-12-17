@@ -2,12 +2,14 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Primary Obsidian OLED Palette
+// Primary Obsidian AMOLED Palette
 val ObsidianBlack = Color(0xFF000000)
-val ObsidianSurface = Color(0xFF121214)
-val ObsidianSurfaceElevated = Color(0xFF1A1A1E)
-val ObsidianSurfaceHighest = Color(0xFF232328)
-val ObsidianDivider = Color(0xFF26262B)
+val ObsidianSurface = Color(0xFF101014)
+val ObsidianSurfaceElevated = Color(0xFF16161B)
+val ObsidianSurfaceHighest = Color(0xFF212127)
+val ObsidianSurfaceGlass = Color(0xFF141419)
+val ObsidianDivider = Color(0xFF222228)
+val ObsidianHairline = Color(0x0DFFFFFF) // 5% white hairline for minimal AMOLED depth
 
 // Text Hierarchy
 val TextPrimary = Color(0xFFF5F5F7)
