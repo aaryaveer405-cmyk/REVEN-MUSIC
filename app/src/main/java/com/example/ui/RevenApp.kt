@@ -4,12 +4,12 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -79,14 +79,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
@@ -173,7 +176,7 @@ private fun NavDestination?.inferredTabSection(): Int? = when {
     else -> null
 }
 
-private data class BottomTabItem(
+internal data class BottomTabItem(
     val route: RevenRoute,
     val label: String,
     val selectedIcon: ImageVector,
@@ -188,7 +191,7 @@ fun RevenApp(viewModel: RevenViewModel) {
 
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val settings by viewModel.playbackSettings.collectAsStateWithLifecycle()
-    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val playbackState by viewModel.structuralPlaybackState.collectAsStateWithLifecycle()
     val homeFeed by viewModel.homeFeed.collectAsStateWithLifecycle()
     val isHomeLoading by viewModel.isHomeLoading.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
@@ -284,6 +287,30 @@ fun RevenApp(viewModel: RevenViewModel) {
         )
     }
 
+    var selectedRootTab by rememberSaveable { mutableIntStateOf(0) }
+    var visitedTabMask by rememberSaveable { mutableIntStateOf(1) }
+
+    val openRootTab: (Int) -> Unit = { index ->
+        val targetIndex = index.coerceIn(0, tabs.lastIndex)
+        selectedRootTab = targetIndex
+        visitedTabMask = visitedTabMask or (1 shl targetIndex)
+        if (currentDest?.hasRoute<RevenRoute.Home>() != true) {
+            navController.popBackStack<RevenRoute.Home>(inclusive = false)
+        }
+    }
+
+    val isOnRootStage = currentDest?.hasRoute<RevenRoute.Home>() == true
+    val barActiveIndex = if (isOnRootStage) {
+        selectedRootTab
+    } else {
+        (currentDest.topTabIndex() ?: currentDest.inferredTabSection() ?: selectedRootTab)
+            .coerceIn(0, tabs.lastIndex)
+    }
+
+    BackHandler(enabled = isOnRootStage && selectedRootTab != 0 && !showNowPlaying) {
+        openRootTab(0)
+    }
+
     val openArtist: (Artist) -> Unit = { artist ->
         viewModel.loadArtistDetail(artist)
         navController.navigate(RevenRoute.CollectionDetail("artist", artist.name))
@@ -375,19 +402,11 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 .fillMaxHeight()
                                 .windowInsetsPadding(WindowInsets.safeDrawing),
                         ) {
-                            tabs.forEach { tab ->
-                                val selected = currentDest.hasRoute(tab.route::class)
+                            tabs.forEachIndexed { index, tab ->
+                                val selected = barActiveIndex == index
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = {
-                                        if (!selected) {
-                                            navController.navigate(tab.route) {
-                                                popUpTo<RevenRoute.Home> { saveState = true }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        }
-                                    },
+                                    onClick = { openRootTab(index) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -407,7 +426,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                             .fillMaxSize()
                             .then(if (!isAuthOrSplashRoute) Modifier.statusBarsPadding() else Modifier),
                     ) {
-                        val minimalMotion = settings.reducedMotion || settings.batterySaver
+                        val minimalMotion = settings.reducedMotion || performanceConfig.reducedTransitions
                         NavHost(
                             navController = navController,
                             startDestination = RevenRoute.Splash,
@@ -544,100 +563,136 @@ fun RevenApp(viewModel: RevenViewModel) {
                             }
 
                             composable<RevenRoute.Home> {
-                                val recentlyAddedTracks = remember(downloadedTracks, likedTracks, playlists) {
-                                    (downloadedTracks + likedTracks + playlists.flatMap { it.tracks })
-                                        .distinctBy { it.id }
-                                        .take(16)
-                                }
-                                HomeScreen(
-                                    userProfile = userProfile,
-                                    feed = homeFeed,
-                                    isLoading = isHomeLoading,
-                                    playbackState = playbackState,
-                                    recentlyPlayed = recentlyPlayed,
-                                    recentlyAdded = recentlyAddedTracks,
-                                    playlists = playlists,
-                                    forgottenFavorites = forgottenFavorites,
-                                    listeningStats = listeningStats,
-                                    reducedMotion = settings.reducedMotion,
-                                    onRefresh = { viewModel.loadHomeFeed(force = true) },
-                                    onTrackClick = { track, queue -> viewModel.playTrackNow(track, queue) },
-                                    onTrackMore = { selectedTrackForMenu = it },
-                                    onToggleLike = viewModel::toggleLike,
-                                    onArtistClick = openArtist,
-                                    onAlbumClick = openAlbum,
-                                    onMoodClick = openMood,
-                                    onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
-                                    onResumeCurrent = viewModel::togglePlayPause,
-                                    onOpenProfile = { navController.navigate(RevenRoute.Hub) },
-                                    onOpenHistory = { navController.navigate(RevenRoute.History) },
-                                )
-                            }
-
-                            composable<RevenRoute.Search> {
-                                val categoryPreviews = remember(homeFeed, recentlyPlayed) {
-                                    (homeFeed.quickPicks + homeFeed.trending + recentlyPlayed)
-                                        .mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }
-                                        .distinct()
-                                }
-                                SearchScreen(
-                                    searchState = searchState,
-                                    playbackState = playbackState,
-                                    userAvatarUri = userProfile.avatarUri,
-                                    categoryPreviewArtworks = categoryPreviews,
-                                    onQueryChange = viewModel::onSearchQueryChange,
-                                    onSubmitSearch = viewModel::submitSearch,
-                                    onRemoveRecent = viewModel::removeRecentSearch,
-                                    onClearRecent = viewModel::clearRecentSearches,
-                                    onTrackClick = { track, queue -> viewModel.playTrackNow(track, queue) },
-                                    onTrackMore = { selectedTrackForMenu = it },
-                                    onToggleLike = viewModel::toggleLike,
-                                    onArtistClick = openArtist,
-                                    onAlbumClick = openAlbum,
-                                    onMoodClick = openMood,
-                                    onOpenProfile = { navController.navigate(RevenRoute.Hub) },
-                                    onExternalPlaylistClick = { pl ->
-                                        openAlbum(
-                                            Album(
-                                                id = pl.id,
-                                                title = pl.name,
-                                                artist = pl.description,
-                                                artworkUrl = pl.artworkUrl,
-                                            )
+                                RevenRootTabStage(
+                                    selectedTab = selectedRootTab,
+                                    visitedTabMask = visitedTabMask,
+                                    reducedMotion = minimalMotion,
+                                    homeContent = {
+                                        val recentlyAddedTracks = remember(downloadedTracks, likedTracks, playlists) {
+                                            (downloadedTracks + likedTracks + playlists.flatMap { it.tracks })
+                                                .distinctBy { it.id }
+                                                .take(16)
+                                        }
+                                        HomeScreen(
+                                            userProfile = userProfile,
+                                            feed = homeFeed,
+                                            isLoading = isHomeLoading,
+                                            playbackState = playbackState,
+                                            recentlyPlayed = recentlyPlayed,
+                                            recentlyAdded = recentlyAddedTracks,
+                                            playlists = playlists,
+                                            forgottenFavorites = forgottenFavorites,
+                                            listeningStats = listeningStats,
+                                            reducedMotion = minimalMotion,
+                                            onRefresh = { viewModel.loadHomeFeed(force = true) },
+                                            onTrackClick = { track, queue -> viewModel.playTrackNow(track, queue) },
+                                            onTrackMore = { selectedTrackForMenu = it },
+                                            onToggleLike = viewModel::toggleLike,
+                                            onArtistClick = openArtist,
+                                            onAlbumClick = openAlbum,
+                                            onMoodClick = openMood,
+                                            onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
+                                            onResumeCurrent = viewModel::togglePlayPause,
+                                            onOpenProfile = { openRootTab(3) },
+                                            onOpenHistory = { navController.navigate(RevenRoute.History) },
+                                        )
+                                    },
+                                    searchContent = {
+                                        val categoryPreviews = remember(homeFeed, recentlyPlayed) {
+                                            (homeFeed.quickPicks + homeFeed.trending + recentlyPlayed)
+                                                .mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }
+                                                .distinct()
+                                        }
+                                        SearchScreen(
+                                            searchState = searchState,
+                                            playbackState = playbackState,
+                                            userAvatarUri = userProfile.avatarUri,
+                                            categoryPreviewArtworks = categoryPreviews,
+                                            onQueryChange = viewModel::onSearchQueryChange,
+                                            onSubmitSearch = viewModel::submitSearch,
+                                            onRemoveRecent = viewModel::removeRecentSearch,
+                                            onClearRecent = viewModel::clearRecentSearches,
+                                            onTrackClick = { track, queue -> viewModel.playTrackNow(track, queue) },
+                                            onTrackMore = { selectedTrackForMenu = it },
+                                            onToggleLike = viewModel::toggleLike,
+                                            onArtistClick = openArtist,
+                                            onAlbumClick = openAlbum,
+                                            onMoodClick = openMood,
+                                            onOpenProfile = { openRootTab(3) },
+                                            onExternalPlaylistClick = { pl ->
+                                                openAlbum(
+                                                    Album(
+                                                        id = pl.id,
+                                                        title = pl.name,
+                                                        artist = pl.description,
+                                                        artworkUrl = pl.artworkUrl,
+                                                    )
+                                                )
+                                            },
+                                        )
+                                    },
+                                    libraryContent = {
+                                        LibraryScreen(
+                                            playlists = playlists,
+                                            likedTracks = likedTracks,
+                                            downloadedTracks = downloadedTracks,
+                                            cachedTracks = cachedTracks,
+                                            recentlyPlayed = recentlyPlayed,
+                                            listeningStats = listeningStats,
+                                            playbackState = playbackState,
+                                            userAvatarUri = userProfile.avatarUri,
+                                            spotifyConnected = spotifySession.isSignedIn &&
+                                                spotifySession.libraryStatus != SpotifyLibraryStatus.AUTH_EXPIRED &&
+                                                spotifySession.libraryStatus != SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
+                                            onOpenImport = { showSpotifyImportSheet = true },
+                                            onOpenProfile = { openRootTab(3) },
+                                            onOpenLibraryCategory = { category ->
+                                                navController.navigate(RevenRoute.LibraryCategory(category))
+                                            },
+                                            onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
+                                            onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
+                                            onPlaylistMore = { selectedPlaylistForMenu = it },
+                                            onOpenLikedSongs = { navController.navigate(RevenRoute.LikedSongs) },
+                                            onOpenDownloads = { navController.navigate(RevenRoute.Downloads) },
+                                            onOpenHistory = { navController.navigate(RevenRoute.History) },
+                                            onTrackClick = { track, queue -> viewModel.playTrackNow(track, queue) },
+                                            onTrackMore = { selectedTrackForMenu = it },
+                                            onArtistClick = openArtist,
+                                            onAlbumClick = openAlbum,
+                                        )
+                                    },
+                                    hubContent = {
+                                        HubScreen(
+                                            userProfile = userProfile,
+                                            listeningStats = listeningStats,
+                                            availableUpdate = availableUpdate,
+                                            onUpdateAvatar = viewModel::updateAvatar,
+                                            onUpdateUserName = viewModel::updateUserName,
+                                            onShowMessage = viewModel::showMessage,
+                                            onOpenWrappedMonthly = { navController.navigate(RevenRoute.Wrapped(initialYearly = false)) },
+                                            onOpenWrappedYearly = { navController.navigate(RevenRoute.Wrapped(initialYearly = true)) },
+                                            onOpenDownloads = { navController.navigate(RevenRoute.Downloads) },
+                                            onOpenEqualizer = { navController.navigate(RevenRoute.Equalizer) },
+                                            onOpenSettings = { navController.navigate(RevenRoute.Settings) },
+                                            onCheckUpdates = {
+                                                if (availableUpdate != null) viewModel.openUpdateDialog()
+                                                else viewModel.checkForUpdates(manual = true)
+                                            },
+                                            onOpenAbout = { navController.navigate(RevenRoute.About) },
+                                            onOpenTerms = { navController.navigate(RevenRoute.TermsFull) },
+                                            onOpenMeetDev = { navController.navigate(RevenRoute.MeetDev) },
+                                            onOpenHelpUs = { navController.navigate(RevenRoute.HelpUs) },
                                         )
                                     },
                                 )
                             }
 
+                            composable<RevenRoute.Search> {
+                                LaunchedEffect(Unit) { openRootTab(1) }
+                            }
+
                             composable<RevenRoute.Library> {
-                                LibraryScreen(
-                                    playlists = playlists,
-                                    likedTracks = likedTracks,
-                                    downloadedTracks = downloadedTracks,
-                                    cachedTracks = cachedTracks,
-                                    recentlyPlayed = recentlyPlayed,
-                                    listeningStats = listeningStats,
-                                    playbackState = playbackState,
-                                    userAvatarUri = userProfile.avatarUri,
-                                    spotifyConnected = spotifySession.isSignedIn &&
-                                        spotifySession.libraryStatus != SpotifyLibraryStatus.AUTH_EXPIRED &&
-                                        spotifySession.libraryStatus != SpotifyLibraryStatus.INSUFFICIENT_PERMISSIONS,
-                                    onOpenImport = { showSpotifyImportSheet = true },
-                                    onOpenProfile = { navController.navigate(RevenRoute.Hub) },
-                                    onOpenLibraryCategory = { category ->
-                                        navController.navigate(RevenRoute.LibraryCategory(category))
-                                    },
-                                    onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
-                                    onOpenPlaylist = { pl -> navController.navigate(RevenRoute.PlaylistDetail(pl.id)) },
-                                    onPlaylistMore = { selectedPlaylistForMenu = it },
-                                    onOpenLikedSongs = { navController.navigate(RevenRoute.LikedSongs) },
-                                    onOpenDownloads = { navController.navigate(RevenRoute.Downloads) },
-                                    onOpenHistory = { navController.navigate(RevenRoute.History) },
-                                    onTrackClick = { track, queue -> viewModel.playTrackNow(track, queue) },
-                                    onTrackMore = { selectedTrackForMenu = it },
-                                    onArtistClick = openArtist,
-                                    onAlbumClick = openAlbum,
-                                )
+                                LaunchedEffect(Unit) { openRootTab(2) }
                             }
 
                             composable<RevenRoute.LibraryCategory> { backStack ->
@@ -669,27 +724,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                             }
 
                             composable<RevenRoute.Hub> {
-                                HubScreen(
-                                    userProfile = userProfile,
-                                    listeningStats = listeningStats,
-                                    availableUpdate = availableUpdate,
-                                    onUpdateAvatar = viewModel::updateAvatar,
-                                    onUpdateUserName = viewModel::updateUserName,
-                                    onShowMessage = viewModel::showMessage,
-                                    onOpenWrappedMonthly = { navController.navigate(RevenRoute.Wrapped(initialYearly = false)) },
-                                    onOpenWrappedYearly = { navController.navigate(RevenRoute.Wrapped(initialYearly = true)) },
-                                    onOpenDownloads = { navController.navigate(RevenRoute.Downloads) },
-                                    onOpenEqualizer = { navController.navigate(RevenRoute.Equalizer) },
-                                    onOpenSettings = { navController.navigate(RevenRoute.Settings) },
-                                    onCheckUpdates = {
-                                        if (availableUpdate != null) viewModel.openUpdateDialog()
-                                        else viewModel.checkForUpdates(manual = true)
-                                    },
-                                    onOpenAbout = { navController.navigate(RevenRoute.About) },
-                                    onOpenTerms = { navController.navigate(RevenRoute.TermsFull) },
-                                    onOpenMeetDev = { navController.navigate(RevenRoute.MeetDev) },
-                                    onOpenHelpUs = { navController.navigate(RevenRoute.HelpUs) },
-                                )
+                                LaunchedEffect(Unit) { openRootTab(3) }
                             }
 
                             composable<RevenRoute.PlaylistDetail> { backStack ->
@@ -786,7 +821,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                         clearServiceWebSession(ImportService.SPOTIFY)
                                         viewModel.disconnectSpotify()
                                     },
-                                    onOpenProfile = { navController.navigate(RevenRoute.Hub) },
+                                    onOpenProfile = { openRootTab(3) },
                                     onClearImageCache = viewModel::clearImageCache,
                                     onClearTempCache = viewModel::clearTemporaryCache,
                                     onBack = { navController.popBackStack() },
@@ -892,168 +927,15 @@ fun RevenApp(viewModel: RevenViewModel) {
                                         },
                                         onSkipNext = viewModel::skipNext,
                                         onSkipPrevious = viewModel::skipPrevious,
+                                        positionMsFlow = viewModel.playbackPositionMs,
                                     )
                                     Spacer(Modifier.height(2.dp))
-                                    // Mochy-style Floating Frosted Capsule Pill Bottom Navigation Bar (GPU-accelerated 60 FPS)
-                                    val minimalMotion = settings.reducedMotion || settings.batterySaver
-                                    var rememberedTabIndex by rememberSaveable { mutableIntStateOf(0) }
-                                    val exactTabIndex = currentDest.topTabIndex()
-                                    val inferredSectionIndex = currentDest.inferredTabSection()
-                                    LaunchedEffect(inferredSectionIndex) {
-                                        if (inferredSectionIndex != null) {
-                                            rememberedTabIndex = inferredSectionIndex
-                                        }
-                                    }
-                                    val activeIndex = (exactTabIndex ?: inferredSectionIndex ?: rememberedTabIndex)
-                                        .coerceIn(0, tabs.lastIndex)
-
-                                    Surface(
-                                        shape = RoundedCornerShape(36.dp),
-                                        color = ObsidianSurfaceGlass.copy(alpha = 0.94f),
-                                        shadowElevation = 0.dp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp)
-                                            .height(66.dp)
-                                            .border(
-                                                width = 0.6.dp,
-                                                color = ObsidianHairline,
-                                                shape = RoundedCornerShape(36.dp),
-                                            ),
-                                    ) {
-                                        val animatedPillIndex by animateFloatAsState(
-                                            targetValue = activeIndex.toFloat(),
-                                            animationSpec = if (minimalMotion) {
-                                                tween(90)
-                                            } else {
-                                                spring(
-                                                    dampingRatio = 0.80f,
-                                                    stiffness = 430f,
-                                                )
-                                            },
-                                            label = "bottom_nav_pill_slide",
-                                        )
-
-                                        BoxWithConstraints(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 7.dp),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            val density = LocalDensity.current
-                                            val tabWidth = maxWidth / tabs.size
-                                            val pillPadding = 3.dp
-                                            val tabWidthPx = with(density) { tabWidth.toPx() }
-                                            val pillPaddingPx = with(density) { pillPadding.toPx() }
-                                            // GPU-composited sliding frosted capsule pill (zero layout re-measure)
-                                            Box(
-                                                modifier = Modifier
-                                                    .graphicsLayer {
-                                                        translationX = (tabWidthPx * animatedPillIndex) + pillPaddingPx
-                                                    }
-                                                    .width(tabWidth - (pillPadding * 2))
-                                                    .height(52.dp)
-                                                    .clip(RoundedCornerShape(28.dp))
-                                                    .background(Color.White.copy(alpha = 0.16f))
-                                                    .border(
-                                                        width = 0.5.dp,
-                                                        color = Color.White.copy(alpha = 0.16f),
-                                                        shape = RoundedCornerShape(28.dp),
-                                                    ),
-                                            )
-
-                                            Row(
-                                                modifier = Modifier.fillMaxSize(),
-                                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                tabs.forEachIndexed { index, tab ->
-                                                    val highlighted = activeIndex == index
-                                                    val isExactRoute = exactTabIndex == index
-                                                    val tabInteraction = remember { MutableInteractionSource() }
-                                                    val iconScale by animateFloatAsState(
-                                                        targetValue = if (highlighted) 1.09f else 0.94f,
-                                                        animationSpec = if (minimalMotion) {
-                                                            tween(80)
-                                                        } else {
-                                                            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
-                                                        },
-                                                        label = "tab_icon_scale",
-                                                    )
-                                                    val itemShiftPx by animateFloatAsState(
-                                                        targetValue = if (highlighted) -1.2f else 0.5f,
-                                                        animationSpec = if (minimalMotion) tween(80) else tween(190, easing = FastOutSlowInEasing),
-                                                        label = "tab_shift_y",
-                                                    )
-                                                    val contentTint by animateColorAsState(
-                                                        targetValue = if (highlighted) Color.White else Color(0xFF90909A),
-                                                        animationSpec = tween(if (minimalMotion) 70 else 180),
-                                                        label = "tab_tint",
-                                                    )
-                                                    val labelAlpha by animateFloatAsState(
-                                                        targetValue = if (highlighted) 1f else 0.74f,
-                                                        animationSpec = tween(if (minimalMotion) 70 else 180),
-                                                        label = "tab_label_alpha",
-                                                    )
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .height(54.dp)
-                                                            .pressScale(tabInteraction, pressedScale = 0.92f, reducedMotion = minimalMotion)
-                                                            .clip(RoundedCornerShape(28.dp))
-                                                            .clickable(
-                                                                interactionSource = tabInteraction,
-                                                                indication = androidx.compose.material3.ripple(
-                                                                    bounded = true,
-                                                                    color = Color.White.copy(alpha = 0.14f),
-                                                                ),
-                                                            ) {
-                                                                if (!isExactRoute) {
-                                                                    navController.navigate(tab.route) {
-                                                                        popUpTo<RevenRoute.Home> { saveState = true }
-                                                                        launchSingleTop = true
-                                                                        restoreState = true
-                                                                    }
-                                                                }
-                                                            }
-                                                            .testTag(tab.tag),
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        verticalArrangement = Arrangement.Center,
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (highlighted) tab.selectedIcon else tab.unselectedIcon,
-                                                            contentDescription = tab.label,
-                                                            tint = contentTint,
-                                                            modifier = Modifier
-                                                                .size(22.dp)
-                                                                .graphicsLayer {
-                                                                    scaleX = iconScale
-                                                                    scaleY = iconScale
-                                                                    translationY = itemShiftPx
-                                                                },
-                                                        )
-                                                        Spacer(Modifier.height(2.dp))
-                                                        Text(
-                                                            text = tab.label,
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.sp,
-                                                                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-                                                            ),
-                                                            color = contentTint,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.graphicsLayer {
-                                                                alpha = labelAlpha
-                                                                val ls = if (highlighted) 1f else 0.94f
-                                                                scaleX = ls
-                                                                scaleY = ls
-                                                            },
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    RevenFloatingBottomBar(
+                                        tabs = tabs,
+                                        activeIndex = barActiveIndex,
+                                        reducedMotion = minimalMotion,
+                                        onSelectTab = openRootTab,
+                                    )
                                 }
                             }
                         }
@@ -1074,6 +956,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                                 },
                                 onSkipNext = viewModel::skipNext,
                                 onSkipPrevious = viewModel::skipPrevious,
+                                positionMsFlow = viewModel.playbackPositionMs,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 12.dp),
@@ -1155,6 +1038,7 @@ fun RevenApp(viewModel: RevenViewModel) {
                     onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                     onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
                     onCancelSleepTimer = viewModel::cancelSleepTimer,
+                    positionMsFlow = viewModel.playbackPositionMs,
                 )
             }
 
@@ -1356,6 +1240,267 @@ fun RevenApp(viewModel: RevenViewModel) {
                 )
             }
         }
+        }
+    }
+}
+
+@Composable
+internal fun RevenRootTabStage(
+    selectedTab: Int,
+    visitedTabMask: Int,
+    reducedMotion: Boolean,
+    homeContent: @Composable () -> Unit,
+    searchContent: @Composable () -> Unit,
+    libraryContent: @Composable () -> Unit,
+    hubContent: @Composable () -> Unit,
+) {
+    var currentTab by remember { mutableIntStateOf(selectedTab) }
+    var outgoingTab by remember { mutableIntStateOf(-1) }
+    val progress = remember { Animatable(1f) }
+
+    LaunchedEffect(selectedTab, reducedMotion) {
+        if (selectedTab != currentTab) {
+            outgoingTab = currentTab
+            currentTab = selectedTab
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = if (reducedMotion) 85 else 210,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+            outgoingTab = -1
+        } else if (progress.value < 1f) {
+            progress.snapTo(1f)
+            outgoingTab = -1
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        for (tabIndex in 0..3) {
+            val isVisited = (visitedTabMask and (1 shl tabIndex)) != 0 || tabIndex == currentTab || tabIndex == outgoingTab
+            if (isVisited) {
+                val isCurrent = tabIndex == currentTab
+                val isOutgoing = tabIndex == outgoingTab && outgoingTab != currentTab
+                val shouldDisplay = isCurrent || (isOutgoing && progress.value < 0.999f)
+
+                val slotModifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (isCurrent) 1f else 0f)
+                    .layout { measurable, constraints ->
+                        if (!shouldDisplay) {
+                            layout(0, 0) {}
+                        } else {
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                    }
+                    .then(if (!isCurrent) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        val p = progress.value
+                        when {
+                            isCurrent && outgoingTab >= 0 -> {
+                                val dir = if (currentTab >= outgoingTab) 1f else -1f
+                                val slideSpan = size.width * 0.055f
+                                alpha = (p * 1.18f).coerceIn(0f, 1f)
+                                translationX = (1f - p) * dir * slideSpan
+                                val s = 0.986f + (0.014f * p)
+                                scaleX = s
+                                scaleY = s
+                            }
+                            isCurrent -> {
+                                alpha = 1f
+                                translationX = 0f
+                                scaleX = 1f
+                                scaleY = 1f
+                            }
+                            isOutgoing -> {
+                                val dir = if (currentTab >= outgoingTab) -1f else 1f
+                                val slideSpan = size.width * 0.045f
+                                alpha = (1f - (p * 1.25f)).coerceIn(0f, 1f)
+                                translationX = p * dir * slideSpan
+                                scaleX = 1f
+                                scaleY = 1f
+                            }
+                            else -> {
+                                alpha = 0f
+                            }
+                        }
+                    }
+
+                Box(modifier = slotModifier) {
+                    when (tabIndex) {
+                        0 -> homeContent()
+                        1 -> searchContent()
+                        2 -> libraryContent()
+                        else -> hubContent()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RevenFloatingBottomBar(
+    tabs: List<BottomTabItem>,
+    activeIndex: Int,
+    reducedMotion: Boolean,
+    onSelectTab: (Int) -> Unit,
+) {
+    val pillState = animateFloatAsState(
+        targetValue = activeIndex.toFloat(),
+        animationSpec = if (reducedMotion) {
+            tween(90)
+        } else {
+            spring(
+                dampingRatio = 0.76f,
+                stiffness = 390f,
+            )
+        },
+        label = "bottom_nav_pill_slide",
+    )
+    var barWidthPx by remember { mutableIntStateOf(0) }
+
+    Surface(
+        shape = RoundedCornerShape(36.dp),
+        color = ObsidianSurfaceGlass.copy(alpha = 0.94f),
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .height(66.dp)
+            .border(
+                width = 0.6.dp,
+                color = ObsidianHairline,
+                shape = RoundedCornerShape(36.dp),
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 7.dp)
+                .onSizeChanged { barWidthPx = it.width },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Pure GPU-composited sliding frosted capsule pill (zero recomposition/re-measure per frame)
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        val idx = pillState.value
+                        val slotWidth = if (tabs.isNotEmpty()) barWidthPx / tabs.size.toFloat() else 0f
+                        translationX = slotWidth * idx
+                        val travel = kotlin.math.abs(idx - kotlin.math.round(idx))
+                        scaleX = 1f + (travel * 0.14f)
+                        scaleY = 1f - (travel * 0.04f)
+                    }
+                    .fillMaxWidth(1f / tabs.size)
+                    .padding(horizontal = 3.dp)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .border(
+                        width = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(28.dp),
+                    ),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val highlighted = activeIndex == index
+                    val tabInteraction = remember { MutableInteractionSource() }
+                    val selectionProgress = animateFloatAsState(
+                        targetValue = if (highlighted) 1f else 0f,
+                        animationSpec = if (reducedMotion) {
+                            tween(80)
+                        } else {
+                            spring(dampingRatio = 0.78f, stiffness = 420f)
+                        },
+                        label = "tab_select_progress_$index",
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .pressScale(tabInteraction, pressedScale = 0.92f, reducedMotion = reducedMotion)
+                            .clip(RoundedCornerShape(28.dp))
+                            .clickable(
+                                interactionSource = tabInteraction,
+                                indication = androidx.compose.material3.ripple(
+                                    bounded = true,
+                                    color = Color.White.copy(alpha = 0.14f),
+                                ),
+                            ) {
+                                onSelectTab(index)
+                            }
+                            .testTag(tab.tag),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = tab.unselectedIcon,
+                                contentDescription = null,
+                                tint = Color(0xFF90909A),
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        val p = selectionProgress.value
+                                        alpha = ((1f - p) * 0.92f).coerceIn(0f, 1f)
+                                        val s = 0.94f + (0.06f * (1f - p))
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                            )
+                            Icon(
+                                imageVector = tab.selectedIcon,
+                                contentDescription = tab.label,
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        val p = selectionProgress.value
+                                        alpha = p.coerceIn(0f, 1f)
+                                        val s = 0.88f + (0.21f * p)
+                                        scaleX = s
+                                        scaleY = s
+                                        translationY = -1.5.dp.toPx() * p
+                                    },
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer {
+                                val p = selectionProgress.value
+                                alpha = 0.56f + (0.44f * p)
+                                val ls = 0.94f + (0.06f * p)
+                                scaleX = ls
+                                scaleY = ls
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }

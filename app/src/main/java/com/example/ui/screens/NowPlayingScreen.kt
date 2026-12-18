@@ -90,6 +90,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,6 +115,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -131,6 +133,7 @@ import com.example.ui.components.rememberArtworkAccentColor
 import com.example.ui.performance.LocalPerformanceConfig
 import com.example.ui.theme.ObsidianHairline
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -170,6 +173,7 @@ fun NowPlayingScreen(
     onSetSleepTimerMinutes: (Int) -> Unit = {},
     onSetSleepTimerEndOfTrack: () -> Unit = {},
     onCancelSleepTimer: () -> Unit = {},
+    positionMsFlow: StateFlow<Long>? = null,
 ) {
     BackHandler {
         onCollapse()
@@ -197,16 +201,6 @@ fun NowPlayingScreen(
     }
     val midAtmosphere = remember(dynamicAccent) {
         lerp(dynamicAccent, Color(0xFF141112), 0.48f)
-    }
-
-    val activeLyricLine = remember(lyricsResult, playbackState.positionMs) {
-        if (lyricsResult == null || lyricsResult.isUnavailable || lyricsResult.lines.isEmpty()) null
-        else if (lyricsResult.isSynced) {
-            lyricsResult.lines.lastOrNull { (it.timestampMs ?: Long.MAX_VALUE) <= playbackState.positionMs + 250L }?.text
-                ?: lyricsResult.lines.firstOrNull()?.text
-        } else {
-            lyricsResult.lines.firstOrNull()?.text
-        }
     }
 
     var rawDragY by remember { mutableFloatStateOf(0f) }
@@ -504,7 +498,8 @@ fun NowPlayingScreen(
                                 SyncedLyricsPanel(
                                     lyricsResult = lyricsResult,
                                     isLoading = isLyricsLoading,
-                                    currentPositionMs = playbackState.positionMs,
+                                    fallbackPositionMs = playbackState.positionMs,
+                                    positionMsFlow = positionMsFlow,
                                     reducedMotion = effectiveReducedMotion,
                                     enableBlur = perfConfig.enableBlur && playbackSettings.lyricsBlurInactive,
                                     autoScroll = playbackSettings.lyricsAutoScroll,
@@ -741,48 +736,13 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Sleek Seekbar
-                val duration = playbackState.durationMs.coerceAtLeast(1L)
-                var isDragging by remember { mutableStateOf(false) }
-                var dragValue by remember { mutableFloatStateOf(0f) }
-                val sliderValue = if (isDragging) dragValue else (playbackState.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-
-                Slider(
-                    value = sliderValue,
-                    onValueChange = {
-                        isDragging = true
-                        dragValue = it
-                    },
-                    onValueChangeFinished = {
-                        isDragging = false
-                        onSeekTo((dragValue * duration).toLong())
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.22f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("now_playing_seekbar"),
+                // Sleek Seekbar (isolated from full-screen recomposition on 500ms position ticks)
+                NowPlayingSeekSection(
+                    durationMs = playbackState.durationMs,
+                    fallbackPositionMs = playbackState.positionMs,
+                    positionMsFlow = positionMsFlow,
+                    onSeekTo = onSeekTo,
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val shownPos = if (isDragging) (dragValue * duration).toLong() else playbackState.positionMs
-                    Text(
-                        text = formatDurationMs(shownPos),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                        color = Color.White.copy(alpha = 0.70f),
-                    )
-                    Text(
-                        text = formatDurationMs(playbackState.durationMs),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                        color = Color.White.copy(alpha = 0.70f),
-                    )
-                }
 
                 Spacer(Modifier.height(16.dp))
 
@@ -867,52 +827,18 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(22.dp))
 
-                // Bottom Peeking Synced Lyric Pill (tap opens full Lyrics tab!)
-                val lyricPillInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
-                    color = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp)
-                        .pressScale(lyricPillInteraction, pressedScale = 0.98f, reducedMotion = effectiveReducedMotion)
-                        .border(
-                            0.6.dp,
-                            Color.White.copy(alpha = 0.12f),
-                            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
-                        )
-                        .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
-                        .clickable(
-                            interactionSource = lyricPillInteraction,
-                            indication = androidx.compose.material3.ripple(),
-                            onClick = {
-                                activeTab = if (activeTab == NowPlayingTab.LYRICS) NowPlayingTab.ARTWORK else NowPlayingTab.LYRICS
-                            },
-                        )
-                        .testTag("now_playing_lyric_pill"),
-                ) {
-                    AnimatedContent(
-                        targetState = when {
-                            activeTab == NowPlayingTab.LYRICS -> "Tap to return to cover art"
-                            isLyricsLoading -> "Loading synced lyrics..."
-                            !activeLyricLine.isNullOrBlank() -> activeLyricLine
-                            else -> "Lyrics · Tap to view"
-                        },
-                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
-                        label = "peeking_lyric",
-                    ) { line ->
-                        Text(
-                            text = line,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 15.dp),
-                        )
-                    }
-                }
+                // Bottom Peeking Synced Lyric Pill (isolated from outer sheet recompositions)
+                NowPlayingPeekingLyricPill(
+                    activeTab = activeTab,
+                    isLyricsLoading = isLyricsLoading,
+                    lyricsResult = lyricsResult,
+                    fallbackPositionMs = playbackState.positionMs,
+                    positionMsFlow = positionMsFlow,
+                    reducedMotion = effectiveReducedMotion,
+                    onToggleLyrics = {
+                        activeTab = if (activeTab == NowPlayingTab.LYRICS) NowPlayingTab.ARTWORK else NowPlayingTab.LYRICS
+                    },
+                )
             }
         }
     }
@@ -1000,15 +926,145 @@ private fun NowPlayingTabChip(
 }
 
 @Composable
+private fun NowPlayingSeekSection(
+    durationMs: Long,
+    fallbackPositionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
+    onSeekTo: (Long) -> Unit,
+) {
+    val currentPositionMs by if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle()
+    } else {
+        rememberUpdatedState(fallbackPositionMs)
+    }
+    val duration = durationMs.coerceAtLeast(1L)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    val sliderValue = if (isDragging) dragValue else (currentPositionMs.toFloat() / duration).coerceIn(0f, 1f)
+
+    Slider(
+        value = sliderValue,
+        onValueChange = {
+            isDragging = true
+            dragValue = it
+        },
+        onValueChangeFinished = {
+            isDragging = false
+            onSeekTo((dragValue * duration).toLong())
+        },
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("now_playing_seekbar"),
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val shownPos = if (isDragging) (dragValue * duration).toLong() else currentPositionMs
+        Text(
+            text = formatDurationMs(shownPos),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+            color = Color.White.copy(alpha = 0.70f),
+        )
+        Text(
+            text = formatDurationMs(durationMs),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+            color = Color.White.copy(alpha = 0.70f),
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingPeekingLyricPill(
+    activeTab: NowPlayingTab,
+    isLyricsLoading: Boolean,
+    lyricsResult: LyricsResult?,
+    fallbackPositionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
+    reducedMotion: Boolean,
+    onToggleLyrics: () -> Unit,
+) {
+    val currentPositionMs by if (positionMsFlow != null && lyricsResult?.isSynced == true && activeTab != NowPlayingTab.LYRICS) {
+        positionMsFlow.collectAsStateWithLifecycle()
+    } else {
+        rememberUpdatedState(fallbackPositionMs)
+    }
+    val activeLyricLine = remember(lyricsResult, currentPositionMs) {
+        if (lyricsResult == null || lyricsResult.isUnavailable || lyricsResult.lines.isEmpty()) null
+        else if (lyricsResult.isSynced) {
+            lyricsResult.lines.lastOrNull { (it.timestampMs ?: Long.MAX_VALUE) <= currentPositionMs + 250L }?.text
+                ?: lyricsResult.lines.firstOrNull()?.text
+        } else {
+            lyricsResult.lines.firstOrNull()?.text
+        }
+    }
+    val lyricPillInteraction = remember { MutableInteractionSource() }
+    Surface(
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+        color = Color.White.copy(alpha = 0.08f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .pressScale(lyricPillInteraction, pressedScale = 0.98f, reducedMotion = reducedMotion)
+            .border(
+                0.6.dp,
+                Color.White.copy(alpha = 0.12f),
+                RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+            )
+            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp))
+            .clickable(
+                interactionSource = lyricPillInteraction,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onToggleLyrics,
+            )
+            .testTag("now_playing_lyric_pill"),
+    ) {
+        AnimatedContent(
+            targetState = when {
+                activeTab == NowPlayingTab.LYRICS -> "Tap to return to cover art"
+                isLyricsLoading -> "Loading synced lyrics..."
+                !activeLyricLine.isNullOrBlank() -> activeLyricLine
+                else -> "Lyrics · Tap to view"
+            },
+            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+            label = "peeking_lyric",
+        ) { line ->
+            Text(
+                text = line,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White.copy(alpha = 0.86f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 15.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun SyncedLyricsPanel(
     lyricsResult: LyricsResult?,
     isLoading: Boolean,
-    currentPositionMs: Long,
+    fallbackPositionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
     reducedMotion: Boolean,
     enableBlur: Boolean,
     autoScroll: Boolean,
     onSeekTo: (Long) -> Unit,
 ) {
+    val currentPositionMs by if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle()
+    } else {
+        rememberUpdatedState(fallbackPositionMs)
+    }
     if (isLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Color.White)

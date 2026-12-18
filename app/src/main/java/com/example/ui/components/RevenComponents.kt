@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -87,6 +89,7 @@ import com.example.ui.theme.ObsidianSurfaceGlass
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 
 fun Modifier.pressScale(
@@ -96,15 +99,16 @@ fun Modifier.pressScale(
 ): Modifier = composed {
     if (reducedMotion) return@composed this
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = 0.78f,
+            stiffness = 460f,
         ),
         label = "press_scale",
     )
     this.graphicsLayer {
+        val scale = scaleState.value
         scaleX = scale
         scaleY = scale
     }
@@ -339,6 +343,7 @@ fun FloatingMiniPlayer(
     onSkipNext: () -> Unit = {},
     onSkipPrevious: () -> Unit = {},
     modifier: Modifier = Modifier,
+    positionMsFlow: StateFlow<Long>? = null,
 ) {
     val track = playbackState.currentTrack
     val perfConfig = LocalPerformanceConfig.current
@@ -355,9 +360,6 @@ fun FloatingMiniPlayer(
         modifier = modifier,
     ) {
         if (track != null) {
-            val progress = if (playbackState.durationMs > 0L) {
-                (playbackState.positionMs.toFloat() / playbackState.durationMs).coerceIn(0f, 1f)
-            } else 0f
             var rawDragX by remember(track.id) { mutableFloatStateOf(0f) }
             var rawDragY by remember(track.id) { mutableFloatStateOf(0f) }
             var isDragging by remember(track.id) { mutableStateOf(false) }
@@ -382,7 +384,7 @@ fun FloatingMiniPlayer(
                 shape = RoundedCornerShape(18.dp),
                 color = ObsidianSurfaceGlass.copy(alpha = 0.95f),
                 tonalElevation = 0.dp,
-                shadowElevation = if (perfConfig.enableComplexShadows) 8.dp else 0.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -539,18 +541,41 @@ fun FloatingMiniPlayer(
                             )
                         }
                     }
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = dynamicAccent,
-                        trackColor = Color.White.copy(alpha = 0.06f),
+                    MiniPlayerProgressBar(
+                        durationMs = playbackState.durationMs,
+                        fallbackPositionMs = playbackState.positionMs,
+                        positionMsFlow = positionMsFlow,
+                        accentColor = dynamicAccent,
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    durationMs: Long,
+    fallbackPositionMs: Long,
+    positionMsFlow: StateFlow<Long>?,
+    accentColor: Color,
+) {
+    val positionMs by if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle()
+    } else {
+        rememberUpdatedState(fallbackPositionMs)
+    }
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    } else 0f
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = accentColor,
+        trackColor = Color.White.copy(alpha = 0.06f),
+    )
 }
 
 @Composable

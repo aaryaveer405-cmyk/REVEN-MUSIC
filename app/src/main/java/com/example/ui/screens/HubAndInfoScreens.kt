@@ -9,13 +9,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +48,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +57,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -80,6 +89,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,8 +97,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +117,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import kotlin.math.absoluteValue
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.RevenConfig
@@ -643,19 +661,18 @@ fun HubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF232328))
-                                .border(1.5.dp, Color(0xFF121215), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            RevenLogoMark(size = 24.dp)
-                        }
                         Image(
                             painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
                             contentDescription = RevenConfig.DEVELOPER_NAME,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, Color(0xFF121215), CircleShape),
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.img_demon_king_pfp),
+                            contentDescription = RevenConfig.CO_DEVELOPER_NAME,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .offset(x = 20.dp)
@@ -1058,6 +1075,12 @@ private fun HubMenuRow(
     }
 }
 
+private data class MeetDevProfileSpec(
+    val id: String,
+    val name: String,
+    val avatarRes: Int,
+)
+
 @Composable
 fun MeetDevScreen(
     onBack: () -> Unit,
@@ -1065,193 +1088,428 @@ fun MeetDevScreen(
 ) {
     val context = LocalContext.current
     val perfConfig = LocalPerformanceConfig.current
-    Column(
+    val coroutineScope = rememberCoroutineScope()
+    val developers = remember {
+        listOf(
+            MeetDevProfileSpec(
+                id = "lead",
+                name = RevenConfig.DEVELOPER_NAME,
+                avatarRes = R.drawable.img_aaryaveer_pfp,
+            ),
+            MeetDevProfileSpec(
+                id = "co_dev",
+                name = RevenConfig.CO_DEVELOPER_NAME,
+                avatarRes = R.drawable.img_demon_king_pfp,
+            ),
+        )
+    }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { developers.size })
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF000000))
-            .verticalScroll(rememberScrollState()),
+            .testTag("meet_dev_screen"),
     ) {
-        // Top blurred PFP header + overlapping circular avatar matching screenshot 5
-        Box(
+        // Synced blurred top header backdrop that crossfades smoothly between active developers
+        Crossfade(
+            targetState = developers[pagerState.currentPage].avatarRes,
+            animationSpec = tween(durationMillis = if (perfConfig.reducedTransitions) 110 else 280),
+            label = "meet_dev_backdrop_crossfade",
             modifier = Modifier
                 .fillMaxWidth()
-                .height(214.dp),
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .then(if (perfConfig.enableBlur) Modifier.blur(24.dp) else Modifier)
-                    .alpha(if (perfConfig.enableBlur) 0.68f else 0.42f),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Black.copy(alpha = 0.92f),
-                                Color(0xFF000000),
-                            ),
-                        ),
-                    ),
-            )
-
-            // Floating top-left controls: circular "<" back pill + twin avatar capsule
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+                .height(212.dp),
+        ) { avatarRes ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    painter = painterResource(id = avatarRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .then(if (perfConfig.enableBlur) Modifier.blur(26.dp) else Modifier)
+                        .alpha(if (perfConfig.enableBlur) 0.68f else 0.36f),
+                )
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .clickable(onClick = onBack)
-                        .testTag("top_bar_back"),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .height(194.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.22f),
+                                    Color.Black.copy(alpha = 0.90f),
+                                    Color(0xFF000000),
+                                ),
+                            ),
+                        ),
+                )
+            }
+        }
+
+        // Horizontal swipeable carousel supporting touch swipes and desktop pointer drag
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("meet_dev_pager"),
+        ) { page ->
+            val rawOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+            val pageFraction = rawOffset.absoluteValue.coerceIn(0f, 1f)
+            val contentScale = if (perfConfig.reducedTransitions) 1f else lerp(1f, 0.965f, pageFraction)
+            val contentAlpha = if (perfConfig.reducedTransitions) 1f else lerp(1f, 0.45f, pageFraction)
+            val portraitParallaxX = if (perfConfig.reducedTransitions) 0f else rawOffset * 32f
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .graphicsLayer {
+                        scaleX = contentScale
+                        scaleY = contentScale
+                        alpha = contentAlpha
+                    },
+            ) {
+                // Clearance for the floating top navigation & developer switcher bar
+                Spacer(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .height(74.dp),
+                )
+
+                // Large overlapping circular portrait
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Navigate back",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
+                    Image(
+                        painter = painterResource(id = developers[page].avatarRes),
+                        contentDescription = "Developer portrait for ${developers[page].name}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationX = portraitParallaxX
+                            }
+                            .size(106.dp)
+                            .clip(CircleShape)
+                            .border(2.dp, Color.Black, CircleShape),
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.16f),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
-                            contentDescription = RevenConfig.DEVELOPER_NAME,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape),
+                    Spacer(Modifier.height(14.dp))
+                    if (page == 0) {
+                        // Existing Lead Developer profile preserved intact
+                        Text(
+                            text = RevenConfig.DEVELOPER_NAME,
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = Color.White,
                         )
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(16.dp)
-                                .background(Color.White.copy(alpha = 0.28f)),
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = "creator & lead dev of REVEN. please star the repo",
+                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
+                            color = Color(0xFFD0D0D6),
                         )
-                        Box(
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Spacer(Modifier.height(22.dp))
+
+                        Text(
+                            text = "Donate",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DevLinkPillRow(
+                            label = "Donate me!",
+                            tag = "meet_dev_donate",
+                            onClick = onOpenHelpUs,
+                        )
+
+                        Spacer(Modifier.height(22.dp))
+                        Text(
+                            text = "Socials",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DevLinkPillRow(
+                                label = "Instagram",
+                                tag = "meet_dev_instagram",
+                                showInstagramIcon = true,
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(RevenConfig.DEVELOPER_INSTAGRAM_URL)),
+                                        )
+                                    }
+                                },
+                            )
+                            DevLinkPillRow(
+                                label = "GitHub",
+                                tag = "meet_dev_github",
+                                onClick = {
+                                    val url = "https://github.com/${RevenConfig.GITHUB_OWNER}/${RevenConfig.GITHUB_REPO}"
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                },
+                            )
+                            DevLinkPillRow(
+                                label = "UPI Support",
+                                tag = "meet_dev_upi",
+                                onClick = onOpenHelpUs,
+                            )
+                        }
+                    } else {
+                        // Second Developer profile: sami (intentionally blank bio/role)
+                        Text(
+                            text = RevenConfig.CO_DEVELOPER_NAME,
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        Spacer(Modifier.height(22.dp))
+
+                        Text(
+                            text = "Socials",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        DevLinkPillRow(
+                            label = "Instagram",
+                            tag = "meet_dev_co_instagram",
+                            showInstagramIcon = true,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(RevenConfig.CO_DEVELOPER_INSTAGRAM_URL)),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(72.dp))
+                }
+            }
+        }
+
+        // Floating top-left controls: circular "<" back pill + Mochy-inspired interactive developer switcher capsule
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .clickable(onClick = onBack)
+                    .testTag("top_bar_back"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Navigate back",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                    .testTag("meet_dev_switcher"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    developers.forEachIndexed { index, dev ->
+                        val selected = pagerState.currentPage == index
+                        val pillBg by animateColorAsState(
+                            targetValue = if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                            animationSpec = tween(durationMillis = if (perfConfig.reducedTransitions) 90 else 220),
+                            label = "dev_chip_bg_$index",
+                        )
+                        val avatarScale by animateFloatAsState(
+                            targetValue = if (selected) 1.04f else 0.94f,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                            label = "dev_chip_scale_$index",
+                        )
+
+                        Row(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF141418)),
-                            contentAlignment = Alignment.Center,
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .background(pillBg)
+                                .clickable {
+                                    coroutineScope.launch {
+                                        if (perfConfig.reducedTransitions) {
+                                            pagerState.scrollToPage(index)
+                                        } else {
+                                            pagerState.animateScrollToPage(
+                                                page = index,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+                                            )
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                                .testTag("meet_dev_switch_$index"),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RevenLogoMark(size = 20.dp)
+                            Image(
+                                painter = painterResource(id = dev.avatarRes),
+                                contentDescription = dev.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = avatarScale
+                                        scaleY = avatarScale
+                                    }
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (selected) 1.3.dp else 0.6.dp,
+                                        color = if (selected) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.3f),
+                                        shape = CircleShape,
+                                    ),
+                            )
+                        }
+
+                        if (index < developers.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(16.dp)
+                                    .background(Color.White.copy(alpha = 0.24f)),
+                            )
                         }
                     }
                 }
             }
 
-            // Large circular avatar overlapping bottom of blurred banner
-            Image(
-                painter = painterResource(id = R.drawable.img_aaryaveer_pfp),
-                contentDescription = "Developer portrait for ${RevenConfig.DEVELOPER_NAME}",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 22.dp)
-                    .size(106.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, Color.Black, CircleShape),
-            )
-        }
+            Spacer(Modifier.weight(1f))
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 22.dp),
-        ) {
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = RevenConfig.DEVELOPER_NAME,
-                style = MaterialTheme.typography.displayMedium.copy(
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = Color.White,
-            )
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "creator & lead dev of REVEN. please star the repo",
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                color = Color(0xFFD0D0D6),
-            )
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            Spacer(Modifier.height(22.dp))
-
-            Text(
-                text = "Donate",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-            )
-            Spacer(Modifier.height(10.dp))
-            DevLinkPillRow(
-                label = "Donate me!",
-                tag = "meet_dev_donate",
-                onClick = onOpenHelpUs,
-            )
-
-            Spacer(Modifier.height(22.dp))
-            Text(
-                text = "Socials",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-            )
-            Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DevLinkPillRow(
-                    label = "Instagram",
-                    tag = "meet_dev_instagram",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(RevenConfig.DEVELOPER_INSTAGRAM_URL)),
+            MeetDevPageDots(
+                pageCount = developers.size,
+                currentPage = pagerState.currentPage,
+                reducedMotion = perfConfig.reducedTransitions,
+                onSelectPage = { targetIndex ->
+                    coroutineScope.launch {
+                        if (perfConfig.reducedTransitions) {
+                            pagerState.scrollToPage(targetIndex)
+                        } else {
+                            pagerState.animateScrollToPage(
+                                page = targetIndex,
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
                             )
                         }
-                    },
-                )
-                DevLinkPillRow(
-                    label = "GitHub",
-                    tag = "meet_dev_github",
-                    onClick = {
-                        val url = "https://github.com/${RevenConfig.GITHUB_OWNER}/${RevenConfig.GITHUB_REPO}"
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                    },
-                )
-                DevLinkPillRow(
-                    label = "UPI Support",
-                    tag = "meet_dev_upi",
-                    onClick = onOpenHelpUs,
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MeetDevPageDots(
+    pageCount: Int,
+    currentPage: Int,
+    reducedMotion: Boolean,
+    onSelectPage: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.testTag("meet_dev_dots"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(pageCount) { index ->
+            val selected = index == currentPage
+            val dotWidth by animateDpAsState(
+                targetValue = if (selected) 22.dp else 7.dp,
+                animationSpec = tween(durationMillis = if (reducedMotion) 80 else 220),
+                label = "meet_dev_dot_width_$index",
+            )
+            val dotColor by animateColorAsState(
+                targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.34f),
+                animationSpec = tween(durationMillis = if (reducedMotion) 80 else 200),
+                label = "meet_dev_dot_color_$index",
+            )
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable { onSelectPage(index) }
+                    .padding(horizontal = 4.dp, vertical = 10.dp)
+                    .testTag("meet_dev_dot_$index"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(dotWidth)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(dotColor),
                 )
             }
-            Spacer(Modifier.height(64.dp))
         }
+    }
+}
+
+@Composable
+private fun InstagramGlyphIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(18.dp)) {
+        val strokePx = 1.6.dp.toPx()
+        val inset = strokePx / 2f
+        val rectSize = size.minDimension - strokePx
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(inset, inset),
+            size = Size(rectSize, rectSize),
+            cornerRadius = CornerRadius(4.8.dp.toPx(), 4.8.dp.toPx()),
+            style = Stroke(width = strokePx),
+        )
+        drawCircle(
+            color = tint,
+            radius = size.minDimension * 0.21f,
+            center = center,
+            style = Stroke(width = strokePx),
+        )
+        drawCircle(
+            color = tint,
+            radius = 1.15.dp.toPx(),
+            center = Offset(size.width * 0.73f, size.height * 0.27f),
+        )
     }
 }
 
@@ -1259,6 +1517,8 @@ fun MeetDevScreen(
 private fun DevLinkPillRow(
     label: String,
     tag: String,
+    showInstagramIcon: Boolean = false,
+    trailingHint: String? = null,
     onClick: () -> Unit,
 ) {
     val perfConfig = LocalPerformanceConfig.current
@@ -1279,17 +1539,48 @@ private fun DevLinkPillRow(
             )
             .testTag(tag),
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 18.dp),
-            contentAlignment = Alignment.CenterStart,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                color = Color(0xFFC8C8D0),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (showInstagramIcon) {
+                    InstagramGlyphIcon(tint = Color(0xFFE4E4EC))
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color(0xFFC8C8D0),
+                )
+            }
+            if (!trailingHint.isNullOrBlank() || showInstagramIcon) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!trailingHint.isNullOrBlank()) {
+                        Text(
+                            text = trailingHint,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                            ),
+                            color = Color(0xFF8C8C96),
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open externally",
+                        tint = Color(0xFF8C8C96),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

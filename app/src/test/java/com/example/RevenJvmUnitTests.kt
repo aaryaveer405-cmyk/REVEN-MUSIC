@@ -190,6 +190,18 @@ class RevenJvmUnitTests {
         assertEquals(60f, DevicePerformanceMonitor.computePreferredWindowRefreshRate(144f), 0.01f)
         assertEquals(0f, DevicePerformanceMonitor.computePreferredWindowRefreshRate(60f), 0.01f)
         assertEquals(0f, DevicePerformanceMonitor.computePreferredWindowRefreshRate(50f), 0.01f)
+
+        // Adaptive 90/120/144Hz displays idling at 60Hz must still pin modeId & 60f to block touch-boost spikes
+        assertEquals(2, DevicePerformanceMonitor.selectLocked60HzModeId(modes120, currentModeId = 2))
+        assertEquals(11, DevicePerformanceMonitor.selectLocked60HzModeId(modes90, currentModeId = 11))
+        assertEquals(21, DevicePerformanceMonitor.selectLocked60HzModeId(modes144, currentModeId = 21))
+        assertEquals(60f, DevicePerformanceMonitor.computeLockedWindowRefreshRate(modes120, displayRefreshRate = 60f), 0.01f)
+        // Strictly 60Hz / 50Hz panels stay untouched
+        val only60 = listOf(DisplayModeInfo(modeId = 5, width = 1080, height = 2400, refreshRate = 60f))
+        assertNull(DevicePerformanceMonitor.selectLocked60HzModeId(only60, currentModeId = 5))
+        assertEquals(0f, DevicePerformanceMonitor.computeLockedWindowRefreshRate(only60, displayRefreshRate = 60f), 0.01f)
+        assertNull(DevicePerformanceMonitor.selectLocked60HzModeId(modes50, currentModeId = 30))
+        assertEquals(0f, DevicePerformanceMonitor.computeLockedWindowRefreshRate(modes50, displayRefreshRate = 50f), 0.01f)
     }
 
     @Test
@@ -229,6 +241,25 @@ class RevenJvmUnitTests {
         assertTrue(highAuto.enableBlur)
         assertFalse(highAuto.useRgb565Decoding)
         assertEquals(320, highAuto.decodeThumbnailMaxPx)
+
+        // Low-end phone in AUTO profile keeps smooth GPU animations ON while disabling blur & shadows
+        val lowCaps = DeviceCapabilities(
+            totalRamMb = 3072L,
+            cpuCores = 4,
+            isLowRamDevice = true,
+            tier = DeviceTier.LOW_END,
+            systemReducedMotion = false,
+            systemPowerSaveMode = false,
+        )
+        val lowAuto = DevicePerformanceMonitor.resolveConfig(lowCaps, PlaybackSettings())
+        assertEquals(60, lowAuto.targetMaxFps)
+        assertEquals(DeviceTier.LOW_END, lowAuto.effectiveTier)
+        assertFalse(lowAuto.reducedTransitions)
+        assertTrue(lowAuto.enableMarquee)
+        assertFalse(lowAuto.enableBlur)
+        assertFalse(lowAuto.enableComplexShadows)
+        assertFalse(lowAuto.enableAmbientAnimation)
+        assertTrue(lowAuto.useRgb565Decoding)
 
         val lite = DevicePerformanceMonitor.resolveConfig(
             highCaps,

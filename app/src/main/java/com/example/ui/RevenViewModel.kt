@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -118,6 +119,24 @@ class RevenViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     val playbackState: StateFlow<PlaybackUiState> = playerController.uiState
+
+    val structuralPlaybackState: StateFlow<PlaybackUiState> = playerController.uiState
+        .map { it.copy(positionMs = 0L) }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            playerController.uiState.value.copy(positionMs = 0L),
+        )
+
+    val playbackPositionMs: StateFlow<Long> = playerController.uiState
+        .map { it.positionMs }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            playerController.uiState.value.positionMs,
+        )
 
     val likedTracks: StateFlow<List<Track>> = repository.likedTracks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

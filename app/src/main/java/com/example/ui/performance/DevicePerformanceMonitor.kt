@@ -128,7 +128,7 @@ object DevicePerformanceMonitor {
         val reduceAnim = settings.reducedMotion ||
             capabilities.systemReducedMotion ||
             settings.batterySaver ||
-            effectiveTier == DeviceTier.LOW_END
+            settings.performanceProfile == PerformanceProfile.LITE
         val disableBlur = settings.reduceBlurEffects ||
             settings.batterySaver ||
             effectiveTier != DeviceTier.HIGH_END
@@ -218,6 +218,44 @@ object DevicePerformanceMonitor {
     fun computePreferredWindowRefreshRate(displayRefreshRate: Float): Float {
         return if (displayRefreshRate > 61f) GLOBAL_TARGET_FPS.toFloat() else 0f
     }
+
+    /**
+     * Always locks a 60Hz display mode when the panel supports high refresh rates (> 61Hz),
+     * even if the adaptive/LTPO display is currently idling at 60Hz on launch, preventing
+     * touch-boost spikes to 90Hz/120Hz.
+     */
+    fun selectLocked60HzModeId(
+        modes: List<DisplayModeInfo>,
+        currentModeId: Int,
+    ): Int? {
+        if (modes.isEmpty()) return null
+        val supportsHighRefresh = modes.any { it.refreshRate > 61f }
+        if (!supportsHighRefresh) return null
+
+        val current = modes.firstOrNull { it.modeId == currentModeId }
+        val sameResModes = if (current != null) {
+            modes.filter { it.width == current.width && it.height == current.height }
+        } else {
+            modes
+        }
+        val pool = sameResModes.ifEmpty { modes }
+        return pool
+            .filter { it.refreshRate in 58f..61.5f }
+            .maxByOrNull { it.refreshRate }
+            ?.modeId
+    }
+
+    /**
+     * Returns 60f whenever the display supports or runs above 60Hz so adaptive displays
+     * stay pinned to 60 FPS across idle and touch-boost states.
+     */
+    fun computeLockedWindowRefreshRate(
+        modes: List<DisplayModeInfo>,
+        displayRefreshRate: Float,
+    ): Float {
+        val hasHighRefresh = displayRefreshRate > 61f || modes.any { it.refreshRate > 61f }
+        return if (hasHighRefresh) GLOBAL_TARGET_FPS.toFloat() else 0f
+    }
 }
 
 class FrameRateCapController(private val activity: ComponentActivity) {
@@ -270,9 +308,8 @@ class FrameRateCapController(private val activity: ComponentActivity) {
             val attrs = window.attributes
             var changed = false
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val activeMode = display.mode
-                val supported = display.supportedModes.map {
+            val supported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                display.supportedModes.map {
                     DisplayModeInfo(
                         modeId = it.modeId,
                         width = it.physicalWidth,
@@ -280,7 +317,13 @@ class FrameRateCapController(private val activity: ComponentActivity) {
                         refreshRate = it.refreshRate,
                     )
                 }
-                val cappedModeId = DevicePerformanceMonitor.selectCapped60HzModeId(
+            } else {
+                emptyList()
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val activeMode = display.mode
+                val cappedModeId = DevicePerformanceMonitor.selectLocked60HzModeId(
                     modes = supported,
                     currentModeId = activeMode.modeId,
                 )
@@ -290,7 +333,10 @@ class FrameRateCapController(private val activity: ComponentActivity) {
                 }
             }
 
-            val preferredRate = DevicePerformanceMonitor.computePreferredWindowRefreshRate(display.refreshRate)
+            val preferredRate = DevicePerformanceMonitor.computeLockedWindowRefreshRate(
+                modes = supported,
+                displayRefreshRate = display.refreshRate,
+            )
             if (attrs.preferredRefreshRate != preferredRate) {
                 attrs.preferredRefreshRate = preferredRate
                 changed = true

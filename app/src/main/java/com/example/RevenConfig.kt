@@ -27,6 +27,8 @@ object RevenConfig {
     const val DEVELOPER_NAME = "Aaryaveer"
     const val DEVELOPER_INSTAGRAM_HANDLE = "@aaryaveer_gargote"
     const val DEVELOPER_INSTAGRAM_URL = "https://www.instagram.com/aaryaveer_gargote/"
+    const val CO_DEVELOPER_NAME = "sami"
+    const val CO_DEVELOPER_INSTAGRAM_URL = "https://www.instagram.com/notyourdemonop/"
     const val SUPPORT_UPI_ID = "aaryaveer1@fam"
     const val SUPPORT_UPI_NAME = "Aaryaveer"
 

@@ -7,16 +7,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -49,16 +54,38 @@ import com.example.domain.model.Playlist
 import com.example.domain.model.SearchUiState
 import com.example.domain.model.Track
 import com.example.domain.model.UserProfile
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import com.example.ui.BottomTabItem
 import com.example.ui.ImportUiState
+import com.example.ui.RevenFloatingBottomBar
+import com.example.ui.RevenRootTabStage
 import com.example.ui.components.FloatingMiniPlayer
 import com.example.ui.components.ServiceWebViewHelper
 import com.example.ui.components.SpotifyImportContent
 import com.example.ui.components.SpotifyImportModalBottomSheet
+import com.example.ui.navigation.RevenRoute
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.MeetDevScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.RevenTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -874,5 +901,144 @@ class RevenUpgradeVerificationTests {
         composeTestRule.waitForIdle()
         assertFalse(currentSettings.lyricsAutoScroll)
         assertFalse(currentSettings.lyricsBlurInactive)
+    }
+
+    @Test
+    fun `meet dev screen preserves lead developer and swipes smoothly between Aaryaveer and sami`() {
+        assertEquals("https://www.instagram.com/aaryaveer_gargote/", RevenConfig.DEVELOPER_INSTAGRAM_URL)
+        assertEquals("https://www.instagram.com/notyourdemonop/", RevenConfig.CO_DEVELOPER_INSTAGRAM_URL)
+        assertEquals("sami", RevenConfig.CO_DEVELOPER_NAME)
+
+        composeTestRule.setContent {
+            RevenTheme {
+                MeetDevScreen(onBack = {})
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Page 0: Lead developer preserved intact
+        composeTestRule.onNodeWithText(RevenConfig.DEVELOPER_NAME).assertIsDisplayed()
+        composeTestRule.onNodeWithText("creator & lead dev of REVEN. please star the repo").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("meet_dev_dots").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("meet_dev_switcher").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("meet_dev_donate").performScrollTo().assertIsDisplayed().assertHasClickAction()
+        composeTestRule.onNodeWithTag("meet_dev_instagram").performScrollTo().assertIsDisplayed().assertHasClickAction()
+
+        // Swipe left reveals sami (page 1) with blank bio/role and Instagram button
+        composeTestRule.onNodeWithTag("meet_dev_pager").performTouchInput {
+            swipeLeft(startX = width * 0.85f, endX = width * 0.1f, durationMillis = 250)
+        }
+        composeTestRule.mainClock.advanceTimeBy(800L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("sami").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Co-Developer").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Co-Dev").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("meet_dev_co_instagram").assertIsDisplayed().assertHasClickAction()
+        composeTestRule.onNodeWithText(RevenConfig.DEVELOPER_NAME).assertIsNotDisplayed()
+
+        // Swipe right returns to Aaryaveer (page 0)
+        composeTestRule.onNodeWithTag("meet_dev_pager").performTouchInput {
+            swipeRight(startX = width * 0.15f, endX = width * 0.9f, durationMillis = 250)
+        }
+        composeTestRule.mainClock.advanceTimeBy(800L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(RevenConfig.DEVELOPER_NAME).assertIsDisplayed()
+        composeTestRule.onNodeWithText("sami").assertIsNotDisplayed()
+
+        // Tapping top capsule / page dot switches smoothly to sami and back
+        composeTestRule.onNodeWithTag("meet_dev_dot_1").performClick()
+        composeTestRule.mainClock.advanceTimeBy(800L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("sami").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("meet_dev_switch_0").performClick()
+        composeTestRule.mainClock.advanceTimeBy(800L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(RevenConfig.DEVELOPER_NAME).assertIsDisplayed()
+    }
+
+    @Test
+    fun `floating bottom nav switches smoothly and keeps visited tab state alive`() {
+        val searchInitCount = AtomicInteger(0)
+        val posFlow = MutableStateFlow(10_000L)
+        val playing = Track(id = "nav_1", title = "Orbit", artist = "Reven", durationMs = 100_000L)
+
+        composeTestRule.setContent {
+            RevenTheme {
+                var selectedTab by remember { mutableIntStateOf(0) }
+                var visitedMask by remember { mutableIntStateOf(1) }
+                val tabs = remember {
+                    listOf(
+                        BottomTabItem(RevenRoute.Home, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+                        BottomTabItem(RevenRoute.Search, "Search", Icons.Rounded.Search, Icons.Outlined.Search, "nav_search"),
+                        BottomTabItem(RevenRoute.Library, "Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library"),
+                        BottomTabItem(RevenRoute.Hub, "Hub", Icons.Rounded.Person, Icons.Outlined.Person, "nav_hub"),
+                    )
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        RevenRootTabStage(
+                            selectedTab = selectedTab,
+                            visitedTabMask = visitedMask,
+                            reducedMotion = false,
+                            homeContent = { Text("Home Stage Active") },
+                            searchContent = {
+                                val instanceId = remember { searchInitCount.incrementAndGet() }
+                                Text("Search Stage #$instanceId")
+                            },
+                            libraryContent = { Text("Library Stage Active") },
+                            hubContent = { Text("Hub Stage Active") },
+                        )
+                    }
+                    FloatingMiniPlayer(
+                        playbackState = PlaybackUiState(currentTrack = playing, isPlaying = true, durationMs = 100_000L),
+                        onExpandPlayer = {},
+                        onTogglePlayPause = {},
+                        onOpenQueue = {},
+                        positionMsFlow = posFlow,
+                    )
+                    RevenFloatingBottomBar(
+                        tabs = tabs,
+                        activeIndex = selectedTab,
+                        reducedMotion = false,
+                        onSelectTab = { idx ->
+                            selectedTab = idx
+                            visitedMask = visitedMask or (1 shl idx)
+                        },
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Home Stage Active").assertIsDisplayed()
+
+        // Navigate Home -> Search -> Library -> Hub -> Search
+        composeTestRule.onNodeWithTag("nav_search").performClick()
+        composeTestRule.mainClock.advanceTimeBy(400L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Search Stage #1").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("nav_library").performClick()
+        composeTestRule.mainClock.advanceTimeBy(400L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Library Stage Active").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("nav_hub").performClick()
+        composeTestRule.mainClock.advanceTimeBy(400L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Hub Stage Active").assertIsDisplayed()
+
+        // Returning to Search reuses kept-alive slot (#1), never tearing down or recreating it
+        composeTestRule.onNodeWithTag("nav_search").performClick()
+        composeTestRule.mainClock.advanceTimeBy(400L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Search Stage #1").assertIsDisplayed()
+        assertEquals(1, searchInitCount.get())
+
+        // Progress flow updates isolated mini player progress without crashing or resetting tabs
+        posFlow.value = 50_000L
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Search Stage #1").assertIsDisplayed()
     }
 }

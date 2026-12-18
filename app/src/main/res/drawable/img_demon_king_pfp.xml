@@ -1,0 +1,62 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="256dp"
+    android:height="256dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <!-- Dark AMOLED replaceable avatar placeholder for DEMON KING !! (@notyourdemonop) -->
+    <path android:pathData="M0,0h256v256h-256z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="256"
+                android:endY="256"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF1E1A26"
+                    android:offset="0" />
+                <item
+                    android:color="#FF111116"
+                    android:offset="0.55" />
+                <item
+                    android:color="#FF09090C"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle radial halo -->
+    <path android:pathData="M128,28a100,100 0 1,1 0,200a100,100 0 1,1 0,-200">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="128"
+                android:centerY="112"
+                android:gradientRadius="105"
+                android:type="radial">
+                <item
+                    android:color="#33A385FF"
+                    android:offset="0" />
+                <item
+                    android:color="#00000000"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Minimal crown emblem -->
+    <path
+        android:fillColor="#FFE8E6F2"
+        android:pathData="M80,96L94,64L114,82L128,58L142,82L162,64L176,96Z" />
+    <path
+        android:fillColor="#FFB79EFF"
+        android:pathData="M84,102L172,102L168,111L88,111Z" />
+
+    <!-- Abstract minimal bust silhouette -->
+    <path
+        android:fillColor="#FFD8D6E4"
+        android:pathData="M128,122a24,24 0 1,1 0,48a24,24 0 1,1 0,-48z" />
+    <path
+        android:fillColor="#FFD8D6E4"
+        android:pathData="M78,224c2,-30 22,-46 50,-46s48,16 50,46Z" />
+</vector>
