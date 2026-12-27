@@ -13,36 +13,38 @@
 </p>
 
 <p>
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
-    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/Reven?label=Latest%20Stable&style=for-the-badge&color=ffffff&labelColor=0d0d10" alt="Latest Stable Version" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
+    <img src="https://flat.badgen.net/github/tag/aaryaveer405-cmyk/REVEN-MUSIC?label=Latest%20Stable&color=FFFFFF&labelColor=0d0d10&icon=github&scale=1.35" alt="Latest Stable Version" />
   </a>
-  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-1c1c22?style=for-the-badge&logo=android&logoColor=white&labelColor=0d0d10" alt="Android Application" />
+  &nbsp;
+  <img src="https://flat.badgen.net/badge/Android/7.0%2B%20(API%2024%2B)/1c1c22?icon=android&labelColor=0d0d10&scale=1.35" alt="Android Application" />
+  &nbsp;
   <a href="LICENSE">
-    <img src="https://img.shields.io/github/license/aaryaveer405-cmyk/Reven?style=for-the-badge&color=1c1c22&labelColor=0d0d10" alt="GPL-3.0 License" />
+    <img src="https://flat.badgen.net/github/license/aaryaveer405-cmyk/REVEN-MUSIC?label=License&color=1c1c22&labelColor=0d0d10&icon=github&scale=1.35" alt="GPL-3.0 License" />
   </a>
 </p>
 
 <br/>
 
 <p>
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk">
-    <img src="https://img.shields.io/badge/📥%20DOWNLOAD%20REVEN-Latest%20Stable%20APK-ffffff?style=for-the-badge&logo=android&logoColor=black&labelColor=111116" alt="Download REVEN APK" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk">
+    <img src="https://flat.badgen.net/badge/DOWNLOAD%20REVEN/Latest%20Stable%20APK/FFFFFF?icon=android&labelColor=111116&scale=1.35" alt="Download REVEN APK" />
   </a>
   &nbsp;&nbsp;
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases">
-    <img src="https://img.shields.io/badge/📦%20ALL%20RELEASES-Version%20History-26262e?style=for-the-badge&logo=github&logoColor=white&labelColor=111116" alt="All Releases" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
+    <img src="https://flat.badgen.net/badge/ALL%20RELEASES/Version%20History/26262e?icon=github&labelColor=111116&scale=1.35" alt="All Releases" />
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
-    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/Reven?label=Version&style=flat-square&color=1DB954&labelColor=0d0d10" alt="Release Version" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
+    <img src="https://flat.badgen.net/github/tag/aaryaveer405-cmyk/REVEN-MUSIC?label=Version&color=1DB954&labelColor=0d0d10" alt="Release Version" />
   </a>
   &nbsp;
-  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-282830?style=flat-square&logo=android&logoColor=white&labelColor=0d0d10" alt="Android 7.0+" />
+  <img src="https://flat.badgen.net/badge/Android/7.0%2B%20(API%2024%2B)/282830?icon=android&labelColor=0d0d10" alt="Android 7.0+" />
   &nbsp;
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-GPL%20v3.0-282830?style=flat-square&color=282830&labelColor=0d0d10" alt="GPL-3.0 License" />
+    <img src="https://flat.badgen.net/badge/License/GPL%20v3.0/282830?labelColor=0d0d10" alt="GPL-3.0 License" />
   </a>
 </p>
 
@@ -57,24 +59,32 @@
 ## Latest Release
 
 <p>
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
-    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/Reven?label=Stable%20Version&style=flat-square&color=ffffff&labelColor=141418" alt="Latest Stable Release" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
+    <img src="https://flat.badgen.net/github/tag/aaryaveer405-cmyk/REVEN-MUSIC?label=Stable%20Version&color=FFFFFF&labelColor=141418" alt="Latest Stable Release" />
   </a>
   &nbsp;
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases/latest">
-    <img src="https://img.shields.io/github/release-date/aaryaveer405-cmyk/Reven?label=Release%20Date&style=flat-square&color=2a2a32&labelColor=141418" alt="Latest Release Date" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
+    <img src="https://flat.badgen.net/github/last-commit/aaryaveer405-cmyk/REVEN-MUSIC/main?label=Last%20Updated&color=2a2a32&labelColor=141418&icon=github" alt="Last Updated" />
   </a>
   &nbsp;
-  <a href="https://github.com/aaryaveer405-cmyk/Reven/releases">
-    <img src="https://img.shields.io/github/downloads/aaryaveer405-cmyk/Reven/total?label=Total%20Downloads&style=flat-square&color=2a2a32&labelColor=141418" alt="Total Release Downloads" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
+    <img src="https://flat.badgen.net/github/assets-dl/aaryaveer405-cmyk/REVEN-MUSIC/total?label=Total%20Downloads&color=2a2a32&labelColor=141418&icon=github" alt="Total Release Downloads" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/stargazers">
+    <img src="https://flat.badgen.net/github/stars/aaryaveer405-cmyk/REVEN-MUSIC?label=GitHub%20Stars&color=2a2a32&labelColor=141418&icon=github" alt="GitHub Stars" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/issues">
+    <img src="https://flat.badgen.net/github/open-issues/aaryaveer405-cmyk/REVEN-MUSIC?label=GitHub%20Issues&color=2a2a32&labelColor=141418&icon=github" alt="GitHub Issues" />
   </a>
 </p>
 
-Every push to `main` and every version tag builds cleanly via [GitHub Actions](.github/workflows/android-build.yml) and publishes `REVEN.apk` alongside versioned build assets under [GitHub Releases](https://github.com/aaryaveer405-cmyk/Reven/releases).
+Every push to `main` and every version tag builds cleanly via [GitHub Actions](.github/workflows/android-build.yml) and publishes `REVEN.apk` alongside versioned build assets under [GitHub Releases](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases).
 
-- **What's New, Bug Fixes & Improvements**: View live release notes on the [**Latest Stable Release**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest) page.
-- **Download Latest Stable**: [**DOWNLOAD REVEN (REVEN.apk)**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk) automatically resolves to the newest published stable release without mixing prereleases.
-- **Browse Previous Versions**: Open [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/Reven/releases) to inspect older builds, release dates, and individual APK assets.
+- **What's New, Bug Fixes & Improvements**: View live release notes on the [**Latest Stable Release**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest) page.
+- **Download Latest Stable**: [**DOWNLOAD REVEN (REVEN.apk)**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk) automatically resolves to the newest published stable release without mixing prereleases.
+- **Browse Previous Versions**: Open [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases) to inspect older builds, release dates, and individual APK assets.
 
 ### Release v8.70.01 Highlights
 - **Mochy-Style Multi-Platform Import**: Full, bug-free playlist importing across Spotify, YouTube Music, Apple Music, and Tidal with secure session management, OAuth callback capture, and zero black screens.
@@ -151,7 +161,7 @@ Every push to `main` and every version tag builds cleanly via [GitHub Actions](.
 
 ## Installation
 
-1. Download the latest stable APK using [**DOWNLOAD REVEN**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk) (or pick a build from [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/Reven/releases)).
+1. Download the latest stable APK using [**DOWNLOAD REVEN**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk) (or pick a build from [**ALL RELEASES**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases)).
 2. Open the downloaded `REVEN.apk` file on your Android device.
 3. If Android asks for permission, allow installation from your browser or file manager (or from REVEN when updating in-app).
 4. Tap **Install** and confirm via Android's system package installer.
@@ -165,9 +175,9 @@ Every push to `main` and every version tag builds cleanly via [GitHub Actions](.
 
 Every published version of REVEN — including the latest stable build, previous stable releases, optional prereleases, release dates, changelogs, and downloadable APK assets — is hosted cleanly on GitHub:
 
-- [**View All Releases & Version History**](https://github.com/aaryaveer405-cmyk/Reven/releases)
-- [**Latest Stable Release Notes**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest)
-- [**Direct Latest Stable APK (`REVEN.apk`)**](https://github.com/aaryaveer405-cmyk/Reven/releases/latest/download/REVEN.apk)
+- [**View All Releases & Version History**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases)
+- [**Latest Stable Release Notes**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest)
+- [**Direct Latest Stable APK (`REVEN.apk`)**](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk)
 
 ---
 
@@ -187,6 +197,6 @@ Built APKs are written to `app/build/outputs/apk/debug/app-debug.apk`.
 ## Documentation & Community
 
 - **About REVEN**: Built with Kotlin, Jetpack Compose, Material 3, AndroidX Media3, Room, DataStore Preferences, OkHttp, Coil, and ZXing (`Plus Jakarta Sans` & `JetBrains Mono`).
-- **Contributions**: Pull requests and bug reports are welcome on [GitHub Issues](https://github.com/aaryaveer405-cmyk/Reven/issues). Please ensure unit tests compile and pass before opening a PR.
+- **Contributions**: Pull requests and bug reports are welcome on [GitHub Issues](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/issues). Please ensure unit tests compile and pass before opening a PR.
 - **License & Attribution**: Released as a combined work under the [GNU General Public License v3.0](LICENSE) (see [NOTICE](NOTICE) for [Mochy-Music](https://github.com/realidkroo/Mochy-Music) GPL-3.0 attribution; original standalone REVEN files remain compatible with the [MIT License](LICENSE-MIT)).
 - **Contact & Support**: Created by **Aaryaveer** ([@aaryaveer_gargote](https://www.instagram.com/aaryaveer_gargote/)). Voluntary developer support via UPI: `aaryaveer1@fam`.
