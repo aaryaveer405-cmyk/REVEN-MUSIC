@@ -68,7 +68,7 @@
   </a>
   &nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
-    <img src="https://flat.badgen.net/github/assets-dl/aaryaveer405-cmyk/REVEN-MUSIC/total?label=Total%20Downloads&color=2a2a32&labelColor=141418&icon=github" alt="Total Release Downloads" />
+    <img src="docs/badges/total-downloads.svg" alt="Total Release Downloads" />
   </a>
   &nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/stargazers">
