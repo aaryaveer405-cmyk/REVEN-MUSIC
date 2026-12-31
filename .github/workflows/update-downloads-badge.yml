@@ -2,7 +2,7 @@ name: Update Total Downloads Badge
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "0 * * * *"
   workflow_dispatch:
   release:
     types: [ published, edited ]
@@ -10,12 +10,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: update-downloads-badge
+  cancel-in-progress: false
+
 jobs:
   update-badge:
     name: Refresh Total Downloads SVG
     runs-on: ubuntu-latest
     env:
-      HISTORICAL_DOWNLOAD_OFFSET: "204"
+      HISTORICAL_DOWNLOAD_OFFSET: "263"
       BADGE_PATH: "docs/badges/total-downloads.svg"
     steps:
       - name: Checkout repository
@@ -62,38 +66,35 @@ jobs:
           label = "Total Downloads"
           value = str(display_total)
 
-          # Match img.shields.io flat-square monochrome styling using pure vector paths
-          left_text_len = 930
-          left_width = 1230
-          value_text_len = max(140, len(value) * 72)
-          right_width = value_text_len + 130
+          # Match img.shields.io flat-square monochrome styling using crisp natural vector layout
+          left_width = 119
+          right_width = max(36, len(value) * 8 + 15)
           total_width = left_width + right_width
-          px_width = total_width / 10.0
-          value_center = left_width + (right_width // 2)
+          value_center = left_width + right_width / 2.0
 
           svg = (
-              f'<svg xmlns="http://www.w3.org/2000/svg" width="{px_width:.1f}" height="20" '
-              f'viewBox="0 0 {total_width} 200" role="img" aria-label="{label}: {value}">\n'
+              f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_width}" height="20" '
+              f'viewBox="0 0 {total_width} 20" role="img" aria-label="{label}: {value}">\n'
               f'  <title>{label}: {value}</title>\n'
-              f'  <g>\n'
-              f'    <rect fill="#141418" width="{left_width}" height="200"/>\n'
-              f'    <rect fill="#2a2a32" x="{left_width}" width="{right_width}" height="200"/>\n'
+              f'  <g shape-rendering="crispEdges">\n'
+              f'    <rect fill="#141418" width="{left_width}" height="20"/>\n'
+              f'    <rect fill="#2a2a32" x="{left_width}" width="{right_width}" height="20"/>\n'
               f'  </g>\n'
-              f'  <g transform="translate(46, 40) scale(5)" fill="none" stroke="#FFFFFF" '
-              f'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">\n'
+              f'  <g transform="translate(5.5, 4) scale(0.5)" fill="none" stroke="#FFFFFF" '
+              f'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">\n'
               f'    <path d="M12 3v12"/>\n'
               f'    <path d="M7 10l5 5 5-5"/>\n'
-              f'    <path d="M5 19h14"/>\n'
+              f'    <path d="M4 19h16"/>\n'
               f'  </g>\n'
-              f'  <g aria-hidden="true" text-anchor="start" '
-              f'font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">\n'
-              f'    <text x="220" y="148" textLength="{left_text_len}" fill="#010101" fill-opacity="0.3">{label}</text>\n'
-              f'    <text x="210" y="138" textLength="{left_text_len}" fill="#FFFFFF">{label}</text>\n'
+              f'  <g aria-hidden="true" text-anchor="start" text-rendering="geometricPrecision" '
+              f'font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="400">\n'
+              f'    <text x="22" y="14.5" fill="#010101" fill-opacity="0.3">{label}</text>\n'
+              f'    <text x="21" y="13.5" fill="#FFFFFF">{label}</text>\n'
               f'  </g>\n'
-              f'  <g aria-hidden="true" text-anchor="middle" '
-              f'font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110" font-weight="700">\n'
-              f'    <text x="{value_center + 10}" y="148" textLength="{value_text_len}" fill="#010101" fill-opacity="0.3">{value}</text>\n'
-              f'    <text x="{value_center}" y="138" textLength="{value_text_len}" fill="#FFFFFF">{value}</text>\n'
+              f'  <g aria-hidden="true" text-anchor="middle" text-rendering="geometricPrecision" '
+              f'font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="10.5" font-weight="700">\n'
+              f'    <text x="{value_center + 1:.1f}" y="14.5" fill="#010101" fill-opacity="0.3">{value}</text>\n'
+              f'    <text x="{value_center:.1f}" y="13.5" fill="#FFFFFF">{value}</text>\n'
               f'  </g>\n'
               f'</svg>\n'
           )
