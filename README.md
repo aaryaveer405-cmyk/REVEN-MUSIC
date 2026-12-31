@@ -14,11 +14,11 @@
 
 <p>
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk">
-    <img src="docs/badges/download-latest.svg" height="44" alt="Download Latest Version" />
+    <img src="docs/badges/download-latest.svg" height="36" alt="Download Latest Version" />
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
-    <img src="docs/badges/view-releases.svg" height="44" alt="View All Releases" />
+    <img src="docs/badges/view-releases.svg" height="36" alt="View All Releases" />
   </a>
 </p>
 
@@ -72,7 +72,7 @@
 
 <p>
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk">
-    <img src="docs/badges/download-apk.svg" height="38" alt="Download APK" />
+    <img src="docs/badges/download-apk.svg" height="34" alt="Download APK" />
   </a>
   &nbsp;&nbsp;
   <sub><a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">Latest Release Page</a> · <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">All Releases Fallback</a></sub>
