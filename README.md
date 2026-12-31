@@ -13,38 +13,28 @@
 </p>
 
 <p>
-  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
-    <img src="https://flat.badgen.net/github/tag/aaryaveer405-cmyk/REVEN-MUSIC?label=Latest%20Stable&color=FFFFFF&labelColor=0d0d10&icon=github&scale=1.35" alt="Latest Stable Version" />
-  </a>
-  &nbsp;
-  <img src="https://flat.badgen.net/badge/Android/7.0%2B%20(API%2024%2B)/1c1c22?icon=android&labelColor=0d0d10&scale=1.35" alt="Android Application" />
-  &nbsp;
-  <a href="LICENSE">
-    <img src="https://flat.badgen.net/github/license/aaryaveer405-cmyk/REVEN-MUSIC?label=License&color=1c1c22&labelColor=0d0d10&icon=github&scale=1.35" alt="GPL-3.0 License" />
-  </a>
-</p>
-
-<br/>
-
-<p>
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk">
-    <img src="https://flat.badgen.net/badge/DOWNLOAD%20REVEN/Latest%20Stable%20APK/FFFFFF?icon=android&labelColor=111116&scale=1.35" alt="Download REVEN APK" />
+    <img src="docs/badges/download-latest.svg" height="44" alt="Download Latest Version" />
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
-    <img src="https://flat.badgen.net/badge/ALL%20RELEASES/Version%20History/26262e?icon=github&labelColor=111116&scale=1.35" alt="All Releases" />
+    <img src="docs/badges/view-releases.svg" height="44" alt="View All Releases" />
   </a>
 </p>
 
 <p>
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
-    <img src="https://flat.badgen.net/github/tag/aaryaveer405-cmyk/REVEN-MUSIC?label=Version&color=1DB954&labelColor=0d0d10" alt="Release Version" />
+    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/REVEN-MUSIC?label=Latest%20Stable&style=flat-square&logo=github&logoColor=white&labelColor=0d0d10&color=2a2a32" alt="Latest Stable Version" />
   </a>
   &nbsp;
-  <img src="https://flat.badgen.net/badge/Android/7.0%2B%20(API%2024%2B)/282830?icon=android&labelColor=0d0d10" alt="Android 7.0+" />
+  <img src="https://img.shields.io/badge/Android-7.0%2B%20(API%2024%2B)-2a2a32?style=flat-square&logo=android&logoColor=white&labelColor=0d0d10" alt="Android 7.0+" />
   &nbsp;
   <a href="LICENSE">
-    <img src="https://flat.badgen.net/badge/License/GPL%20v3.0/282830?labelColor=0d0d10" alt="GPL-3.0 License" />
+    <img src="https://img.shields.io/github/license/aaryaveer405-cmyk/REVEN-MUSIC?label=License&style=flat-square&labelColor=0d0d10&color=2a2a32" alt="GPL-3.0 License" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
+    <img src="docs/badges/total-downloads.svg" height="20" alt="Total Downloads" />
   </a>
 </p>
 
@@ -60,24 +50,32 @@
 
 <p>
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
-    <img src="https://flat.badgen.net/github/tag/aaryaveer405-cmyk/REVEN-MUSIC?label=Stable%20Version&color=FFFFFF&labelColor=141418" alt="Latest Stable Release" />
+    <img src="https://img.shields.io/github/v/release/aaryaveer405-cmyk/REVEN-MUSIC?label=Stable%20Version&style=flat-square&logo=github&logoColor=white&labelColor=141418&color=2a2a32" alt="Latest Stable Release" />
   </a>
   &nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">
-    <img src="https://flat.badgen.net/github/last-commit/aaryaveer405-cmyk/REVEN-MUSIC/main?label=Last%20Updated&color=2a2a32&labelColor=141418&icon=github" alt="Last Updated" />
+    <img src="https://img.shields.io/github/release-date/aaryaveer405-cmyk/REVEN-MUSIC?label=Release%20Date&style=flat-square&logo=github&logoColor=white&labelColor=141418&color=2a2a32" alt="Release Date" />
   </a>
   &nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">
-    <img src="docs/badges/total-downloads.svg" alt="Total Release Downloads" />
+    <img src="docs/badges/total-downloads.svg" height="20" alt="Total Release Downloads" />
   </a>
   &nbsp;
-  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/stargazers">
-    <img src="https://flat.badgen.net/github/stars/aaryaveer405-cmyk/REVEN-MUSIC?label=GitHub%20Stars&color=2a2a32&labelColor=141418&icon=github" alt="GitHub Stars" />
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC">
+    <img src="https://img.shields.io/github/stars/aaryaveer405-cmyk/REVEN-MUSIC?label=GitHub%20Stars&style=flat-square&logo=github&logoColor=white&labelColor=141418&color=2a2a32" alt="GitHub Stars" />
   </a>
   &nbsp;
   <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/issues">
-    <img src="https://flat.badgen.net/github/open-issues/aaryaveer405-cmyk/REVEN-MUSIC?label=GitHub%20Issues&color=2a2a32&labelColor=141418&icon=github" alt="GitHub Issues" />
+    <img src="https://img.shields.io/github/issues/aaryaveer405-cmyk/REVEN-MUSIC?label=GitHub%20Issues&style=flat-square&logo=github&logoColor=white&labelColor=141418&color=2a2a32" alt="GitHub Issues" />
   </a>
+</p>
+
+<p>
+  <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest/download/REVEN.apk">
+    <img src="docs/badges/download-apk.svg" height="38" alt="Download APK" />
+  </a>
+  &nbsp;&nbsp;
+  <sub><a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases/latest">Latest Release Page</a> · <a href="https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases">All Releases Fallback</a></sub>
 </p>
 
 Every push to `main` and every version tag builds cleanly via [GitHub Actions](.github/workflows/android-build.yml) and publishes `REVEN.apk` alongside versioned build assets under [GitHub Releases](https://github.com/aaryaveer405-cmyk/REVEN-MUSIC/releases).
@@ -184,8 +182,8 @@ Every published version of REVEN — including the latest stable build, previous
 ## Building from Source
 
 ```bash
-git clone https://github.com/aaryaveer405-cmyk/Reven.git
-cd Reven
+git clone https://github.com/aaryaveer405-cmyk/REVEN-MUSIC.git
+cd REVEN-MUSIC
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 ```

@@ -15,7 +15,7 @@ jobs:
     name: Refresh Total Downloads SVG
     runs-on: ubuntu-latest
     env:
-      HISTORICAL_DOWNLOAD_OFFSET: "153"
+      HISTORICAL_DOWNLOAD_OFFSET: "204"
       BADGE_PATH: "docs/badges/total-downloads.svg"
     steps:
       - name: Checkout repository
@@ -62,56 +62,39 @@ jobs:
           label = "Total Downloads"
           value = str(display_total)
 
-          # Match flat.badgen.net monochrome styling used across README.md
-          left_text_len = 914
-          left_width = 1174
-          value_text_len = max(140, len(value) * 70)
-          right_width = value_text_len + 100
+          # Match img.shields.io flat-square monochrome styling using pure vector paths
+          left_text_len = 930
+          left_width = 1230
+          value_text_len = max(140, len(value) * 72)
+          right_width = value_text_len + 130
           total_width = left_width + right_width
           px_width = total_width / 10.0
-
-          github_icon_b64 = (
-              "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OTYgNTEyIj4"
-              "8cGF0aCBmaWxsPSIjZmZmIiBkPSJNMTY1LjkgMzk3LjRjMCAyLTIuMyAzLjYtNS4yIDMuNi0zLjMuMy01"
-              "LjYtMS4zLTUuNi0zLjYgMC0yIDIuMy0zLjYgNS4yLTMuNiAzLS4zIDUuNiAxLjMgNS42IDMuNnptLTMxL"
-              "jEtNC41Yy0uNyAyIDEuMyA0LjMgNC4zIDQuOSAyLjYgMSA1LjYgMCA2LjItMnMtMS4zLTQuMy00LjMtNS"
-              "4yYy0yLjYtLjctNS41LjMtNi4yIDIuM3ptNDQuMi0xLjdjLTIuOS43LTQuOSAyLjYtNC42IDQuOS4zIDI"
-              "gMi45IDMuMyA1LjkgMi42IDIuOS0uNyA0LjktMi42IDQuNi00LjYtLjMtMS45LTMtMy4yLTUuOS0yLjl6"
-              "TTI0NC44IDhDMTA2LjEgOCAwIDExMy4zIDAgMjUyYzAgMTEwLjkgNjkuOCAyMDUuOCAxNjkuNSAyMzkuM"
-              "iAxMi44IDIuMyAxNy4zLTUuNiAxNy4zLTEyLjEgMC02LjItLjMtNDAuNC0uMy02MS40IDAgMC03MCAxNS"
-              "04NC43LTI5LjggMCAwLTExLjQtMjkuMS0yNy44LTM2LjYgMCAwLTIyLjktMTUuNyAxLjYtMTUuNCAwIDA"
-              "gMjQuOSAyIDM4LjYgMjUuOCAyMS45IDM4LjYgNTguNiAyNy41IDcyLjkgMjAuOSAyLjMtMTYgOC44LTI3"
-              "LjEgMTYtMzMuNy01NS45LTYuMi0xMTIuMy0xNC4zLTExMi4zLTExMC41IDAtMjcuNSA3LjYtNDEuMyAyM"
-              "y42LTU4LjktMi42LTYuNS0xMS4xLTMzLjMgMi42LTY3LjkgMjAuOS02LjUgNjkgMjcgNjkgMjcgMjAtNS"
-              "42IDQxLjUtOC41IDYyLjgtOC41czQyLjggMi45IDYyLjggOC41YzAgMCA0OC4xLTMzLjYgNjktMjcgMTM"
-              "uNyAzNC43IDUuMiA2MS40IDIuNiA2Ny45IDE2IDE3LjcgMjUuOCAzMS41IDI1LjggNTguOSAwIDk2LjUt"
-              "NTguOSAxMDQuMi0xMTQuOCAxMTAuNSA5LjIgNy45IDE3IDIyLjkgMTcgNDYuNCAwIDMzLjctLjMgNzUuN"
-              "C0uMyA4My42IDAgNi41IDQuNiAxNC40IDE3LjMgMTIuMUM0MjguMiA0NTcuOCA0OTYgMzYyLjkgNDk2ID"
-              "I1MiA0OTYgMTEzLjMgMzgzLjUgOCAyNDQuOCA4ek05Ny4yIDM1Mi45Yy0xLjMgMS0xIDMuMy43IDUuMiA"
-              "xLjYgMS42IDMuOSAyLjMgNS4yIDEgMS4zLTEgMS0zLjMtLjctNS4yLTEuNi0xLjYtMy45LTIuMy01LjIt"
-              "MXptLTEwLjgtOC4xYy0uNyAxLjMuMyAyLjkgMi4zIDMuOSAxLjYgMSAzLjYuNyA0LjMtLjcuNy0xLjMtL"
-              "jMtMi45LTIuMy0zLjktMi0uNi0zLjYtLjMtNC4zLjd6bTMyLjQgMzUuNmMtMS42IDEuMy0xIDQuMyAxLj"
-              "MgNi4yIDIuMyAyLjMgNS4yIDIuNiA2LjUgMSAxLjMtMS4zLjctNC4zLTEuMy02LjItMi4yLTIuMy01LjI"
-              "tMi42LTYuNS0xem0tMTEuNC0xNC43Yy0xLjYgMS0xLjYgMy42IDAgNS45IDEuNiAyLjMgNC4zIDMuMyA1"
-              "LjYgMi4zIDEuNi0xLjMgMS42LTMuOSAwLTYuMi0xLjQtMi4zLTQtMy4zLTUuNi0yeiIvPjwvc3ZnPgo="
-          )
+          value_center = left_width + (right_width // 2)
 
           svg = (
-              f'<svg width="{px_width:.1f}" height="20" viewBox="0 0 {total_width} 200" '
-              f'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-              f'role="img" aria-label="{label}: {value}">'
-              f'<title>{label}: {value}</title>'
-              f'<g>'
-              f'<rect fill="#141418" width="{left_width}" height="200"/>'
-              f'<rect fill="#2a2a32" x="{left_width}" width="{right_width}" height="200"/>'
-              f'</g>'
-              f'<g aria-hidden="true" text-anchor="start" font-family="Verdana,DejaVu Sans,sans-serif" font-size="110">'
-              f'<text x="220" y="148" textLength="{left_text_len}" fill="#000" opacity="0.1">{label}</text>'
-              f'<text x="210" y="138" textLength="{left_text_len}" fill="#fff">{label}</text>'
-              f'<text x="{left_width + 55}" y="148" textLength="{value_text_len}" fill="#000" opacity="0.1">{value}</text>'
-              f'<text x="{left_width + 45}" y="138" textLength="{value_text_len}" fill="#fff">{value}</text>'
-              f'</g>'
-              f'<image x="40" y="35" width="130" height="132" xlink:href="data:image/svg+xml;base64,{github_icon_b64}"/>'
+              f'<svg xmlns="http://www.w3.org/2000/svg" width="{px_width:.1f}" height="20" '
+              f'viewBox="0 0 {total_width} 200" role="img" aria-label="{label}: {value}">\n'
+              f'  <title>{label}: {value}</title>\n'
+              f'  <g>\n'
+              f'    <rect fill="#141418" width="{left_width}" height="200"/>\n'
+              f'    <rect fill="#2a2a32" x="{left_width}" width="{right_width}" height="200"/>\n'
+              f'  </g>\n'
+              f'  <g transform="translate(46, 40) scale(5)" fill="none" stroke="#FFFFFF" '
+              f'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">\n'
+              f'    <path d="M12 3v12"/>\n'
+              f'    <path d="M7 10l5 5 5-5"/>\n'
+              f'    <path d="M5 19h14"/>\n'
+              f'  </g>\n'
+              f'  <g aria-hidden="true" text-anchor="start" '
+              f'font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">\n'
+              f'    <text x="220" y="148" textLength="{left_text_len}" fill="#010101" fill-opacity="0.3">{label}</text>\n'
+              f'    <text x="210" y="138" textLength="{left_text_len}" fill="#FFFFFF">{label}</text>\n'
+              f'  </g>\n'
+              f'  <g aria-hidden="true" text-anchor="middle" '
+              f'font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110" font-weight="700">\n'
+              f'    <text x="{value_center + 10}" y="148" textLength="{value_text_len}" fill="#010101" fill-opacity="0.3">{value}</text>\n'
+              f'    <text x="{value_center}" y="138" textLength="{value_text_len}" fill="#FFFFFF">{value}</text>\n'
+              f'  </g>\n'
               f'</svg>\n'
           )
 
